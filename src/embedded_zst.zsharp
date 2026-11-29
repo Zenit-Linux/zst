@@ -1,0 +1,2168 @@
+namespace embedded_zst;
+
+##
+ * WYGENEROWANE przez scripts/gen-embedded.sh — nie edytuj ręcznie. Runtime celów zst wkompilowany w binarkę.
+##
+
+func source($name) {
+    if ($name === "zs_runtime.hlpp") { return '#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cmath>
+#include <string>
+#include <vector>
+#include <memory>
+#include <unordered_map>
+#include <functional>
+#include <initializer_list>
+#include <algorithm>
+#include <chrono>
+#include <thread>
+#include <fstream>
+#include <sstream>
+#include <map>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <sys/select.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <limits.h>
+extern char** environ;
+
+namespace zs {
+enum class T : uint8_t { Null, Bool, Int, Float, Str, Arr, Obj, Exc, Fn };
+struct Arr; struct Obj; struct Exc; struct Fn;
+struct V {
+    T t = T::Null; union { bool b; int64_t i; double f; }; std::shared_ptr<void> p;
+    V() : i(0) {}
+    V(bool x) : t(T::Bool), i(0) { b = x; }
+    V(int64_t x) : t(T::Int), i(x) {}
+    V(double x) : t(T::Float), f(x) {}
+    bool isNull() const { return t == T::Null; }
+};
+struct K { bool isInt; int64_t i; std::string s; bool operator==(const K& o) const { return isInt == o.isInt && (isInt ? i == o.i : s == o.s); } };
+struct KH { size_t operator()(const K& k) const { return k.isInt ? std::hash<int64_t>()(k.i) : std::hash<std::string>()(k.s) ^ 0x9e3779b9; } };
+struct Arr {
+    std::vector<K> keys; std::vector<V> vals; std::unordered_map<K, size_t, KH> map; int64_t next = 0;
+    V* find(const K& k) { auto it = map.find(k); return it == map.end() ? nullptr : &vals[it->second]; }
+    void put(const K& k, const V& v) {
+        auto it = map.find(k); if (it != map.end()) { vals[it->second] = v; return; }
+        if (k.isInt && k.i >= next) next = k.i + 1;
+        map.emplace(k, keys.size()); keys.push_back(k); vals.push_back(v);
+    }
+};
+struct Obj { std::string cls; Arr f; };
+struct Exc { int kind; V msg; int64_t line = 0; };
+struct Fn { V id, cap; };
+struct Throw { V v; };
+struct PK { bool push; V k; PK() : push(true) {} PK(const V& v) : push(false), k(v) {} };
+struct AItem { V k, v; bool hasKey; };
+struct Fin { std::function<void()> f; Fin(std::function<void()> g) : f(std::move(g)) {} ~Fin() noexcept(false) { f(); } };
+struct ExitCode { int code; };
+
+static int64_t g_line = 0; static std::string g_out; static Arr g_statics; static std::vector<std::string> g_args;
+inline void line(int64_t n) { g_line = n; }
+inline void flush() { if (!g_out.empty()) { fwrite(g_out.data(), 1, g_out.size(), stdout); g_out.clear(); } fflush(stdout); }
+inline void outb(const std::string& s) { g_out += s; if (g_out.size() > 65536) flush(); }
+inline void errb(const std::string& s) { flush(); fwrite(s.data(), 1, s.size(), stderr); fflush(stderr); }
+
+inline std::shared_ptr<std::string> sp(const V& v) { return std::static_pointer_cast<std::string>(v.p); }
+inline const std::string& S(const V& v) { return *static_cast<std::string*>(v.p.get()); }
+inline Arr& A(const V& v) { return *static_cast<Arr*>(v.p.get()); }
+inline V mkstr(std::string s) { V v; v.t = T::Str; v.p = std::make_shared<std::string>(std::move(s)); return v; }
+inline V str(const char* s, size_t n) { return mkstr(std::string(s, n)); }
+inline V str(const std::string& s) { return mkstr(s); }
+inline V arr_new() { V v; v.t = T::Arr; v.p = std::make_shared<Arr>(); return v; }
+inline V mkint(int64_t i) { return V(i); }
+
+[[noreturn]] inline void raise(V e) {
+    if (e.t == T::Exc) { auto* x = static_cast<Exc*>(e.p.get()); if (x->line == 0) x->line = g_line; }
+    else if (e.t == T::Obj) { auto* o = static_cast<Obj*>(e.p.get()); K k{false, 0, "line"}; V* l = o->f.find(k); if (!(l && l->t == T::Int && l->i != 0)) o->f.put(k, V((int64_t)g_line)); }
+    throw Throw{e};
+}
+inline V new_exc(int kind, const V& msg) { V v; v.t = T::Exc; v.p = std::make_shared<Exc>(Exc{kind, msg, 0}); return v; }
+inline std::string tn(const V& v) {
+    switch (v.t) { case T::Null: return "null"; case T::Bool: return "bool"; case T::Int: return "int"; case T::Float: return "float"; case T::Str: return "string";
+        case T::Arr: return "array"; case T::Obj: return static_cast<Obj*>(v.p.get())->cls; case T::Fn: return "function"; default: return "object"; }
+}
+[[noreturn]] inline void die(const std::string& m) { V e = new_exc(1, mkstr(m)); static_cast<Exc*>(e.p.get())->line = g_line; throw Throw{e}; }
+[[noreturn]] inline void throwv(const V& x) { if (x.t != T::Exc && x.t != T::Obj) die("throw wymaga obiektu typu Throwable"); raise(x); }
+inline bool exc_is(const V& x, int kind) { return x.t == T::Exc && (kind == 0 || static_cast<Exc*>(x.p.get())->kind == kind); }
+inline V get_message(const V& x) { if (x.t != T::Exc) die("wywołanie metody `getMessage` na wartości typu " + tn(x)); return static_cast<Exc*>(x.p.get())->msg; }
+inline bool isnum(const V& v) { return v.t == T::Int || v.t == T::Float; }
+inline double asf(const V& v) { return v.t == T::Int ? (double)v.i : v.f; }
+
+// ───── tekst ─────
+inline std::string fmt_float(double f) {
+    if (std::isnan(f)) return "NaN"; if (std::isinf(f)) return f > 0 ? "Infinity" : "-Infinity";
+    char b[400];
+    if (f == std::floor(f) && std::fabs(f) < 1e15) { snprintf(b, sizeof b, "%.1f", f); return b; }
+    int p; char e[64];
+    for (p = 0; p < 17; p++) { snprintf(e, sizeof e, "%.*e", p, f); if (strtod(e, nullptr) == f) break; }
+    snprintf(e, sizeof e, "%.*e", p, f);
+    bool neg = e[0] == \'-\'; const char* q = e + neg; std::string digits;
+    for (; *q && *q != \'e\'; q++) if (*q != \'.\') digits += *q;
+    int ex = atoi(q + 1); std::string r = neg ? "-" : ""; int point = ex + 1, nd = (int)digits.size();
+    if (point <= 0) { r += "0."; r += std::string(-point, \'0\'); r += digits; }
+    else if (point >= nd) { r += digits; r += std::string(point - nd, \'0\'); }
+    else { r += digits.substr(0, point); r += "."; r += digits.substr(point); }
+    return r;
+}
+inline void dump_str(const std::string& s, std::string& o) {
+    o += \'"\';
+    for (unsigned char c : s) {
+        if (c == \'"\') o += "\\\\\\""; else if (c == \'\\\\\') o += "\\\\\\\\"; else if (c == \'\\n\') o += "\\\\n"; else if (c == \'\\r\') o += "\\\\r"; else if (c == \'\\t\') o += "\\\\t";
+        else if (c == 0) o += "\\\\0"; else if (c < 0x20 || c == 0x7f) { char b[16]; snprintf(b, sizeof b, "\\\\u{%x}", c); o += b; } else o += (char)c;
+    }
+    o += \'"\';
+}
+inline void text_into(const V& v, std::string& o, bool dump) {
+    switch (v.t) {
+        case T::Null: o += "null"; break; case T::Bool: o += v.b ? "true" : "false"; break;
+        case T::Int: o += std::to_string(v.i); break; case T::Float: o += fmt_float(v.f); break;
+        case T::Str: if (dump) dump_str(S(v), o); else o += S(v); break;
+        case T::Arr: {
+            Arr& a = A(v); bool seq = true; for (size_t i = 0; i < a.keys.size(); i++) if (!(a.keys[i].isInt && a.keys[i].i == (int64_t)i)) { seq = false; break; }
+            o += \'[\';
+            for (size_t i = 0; i < a.keys.size(); i++) { if (i) o += ", "; if (!seq) { if (a.keys[i].isInt) o += std::to_string(a.keys[i].i); else dump_str(a.keys[i].s, o); o += " => "; } text_into(a.vals[i], o, true); }
+            o += \']\'; break;
+        }
+        case T::Obj: o += "<object " + static_cast<Obj*>(v.p.get())->cls + ">"; break;
+        case T::Fn: o += "<function>"; break;
+        case T::Exc: o += static_cast<Exc*>(v.p.get())->kind ? "<object Error>" : "<object Exception>"; break;
+    }
+}
+inline std::string text(const V& v) { std::string o; text_into(v, o, false); return o; }
+inline bool truthy(const V& v) {
+    switch (v.t) { case T::Null: return false; case T::Bool: return v.b; case T::Int: return v.i != 0; case T::Float: return v.f != 0.0;
+        case T::Str: { auto& s = S(v); return !(s.empty() || s == "0"); } case T::Arr: return !A(v).keys.empty(); default: return true; }
+}
+
+// ───── tablice ─────
+inline K norm_key(const V& k) {
+    switch (k.t) {
+        case T::Int: return K{true, k.i, ""}; case T::Bool: return K{true, (int64_t)k.b, ""};
+        case T::Float: if (std::isfinite(k.f) && k.f == std::floor(k.f) && std::fabs(k.f) < 9.2e18) return K{true, (int64_t)k.f, ""}; break;
+        case T::Str: {
+            const std::string& s = S(k); size_t n = s.size();
+            if (n > 0 && n <= 20) {
+                bool neg = s[0] == \'-\'; size_t st = neg ? 1 : 0; bool ok = st < n && (s[st] != \'0\' || n == st + 1) && !(neg && s[1] == \'0\');
+                for (size_t j = st; ok && j < n; j++) if (s[j] < \'0\' || s[j] > \'9\') ok = false;
+                if (ok) { errno = 0; char* e; long long x = strtoll(s.c_str(), &e, 10); if (!errno && *e == 0) return K{true, (int64_t)x, ""}; }
+            }
+            return K{false, 0, s};
+        }
+        default: break;
+    }
+    die("niepoprawny klucz tablicy typu " + tn(k));
+}
+inline V key_val(const K& k) { return k.isInt ? V(k.i) : mkstr(k.s); }
+struct ArrLit { };
+inline V arr_lit(std::initializer_list<AItem> items) {
+    V r = arr_new(); Arr& a = A(r);
+    for (const AItem& it : items) { if (!it.hasKey) a.put(K{true, a.next, ""}, it.v); else a.put(norm_key(it.k), it.v); }
+    return r;
+}
+inline V& slot(V& base, const PK& key) {
+    if (base.t == T::Null) base = arr_new();
+    if (base.t != T::Arr) die("nie można indeksować wartości typu " + tn(base) + " przy zapisie");
+    if (base.p.use_count() > 1) { base.p = std::make_shared<Arr>(A(base)); }
+    Arr& a = A(base); K kk = key.push ? K{true, a.next, ""} : norm_key(key.k);
+    V* e = a.find(kk); if (!e) { a.put(kk, V()); e = a.find(kk); }
+    return *e;
+}
+inline void set_path(V& base, std::initializer_list<PK> path, V val) { V* cur = &base; for (const PK& p : path) cur = &slot(*cur, p); *cur = std::move(val); }
+inline V index_impl(const V& a, const V& k, bool quiet) {
+    if (a.t == T::Arr) {
+        K nk = norm_key(k); V* e = A(a).find(nk); if (e) return *e; if (quiet) return V();
+        std::string t; if (nk.isInt) t = std::to_string(nk.i); else dump_str(nk.s, t); die("brak klucza " + t);
+    }
+    if (a.t == T::Str) {
+        if (k.t != T::Int) die("indeks tekstu musi być liczbą całkowitą");
+        const std::string& s = S(a); int64_t len = (int64_t)s.size(), i = k.i < 0 ? len + k.i : k.i;
+        if (i < 0 || i >= len) { if (quiet) return V(); die("indeks " + std::to_string(i) + " poza zakresem tekstu (długość " + std::to_string(len) + ")"); }
+        unsigned char c = (unsigned char)s[i];
+        if ((c & 0xC0) == 0x80) { if (quiet) return V(); die("indeks " + std::to_string(i) + " wskazuje środek znaku UTF-8"); }
+        int64_t n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; if (i + n > len) n = len - i;
+        return mkstr(s.substr((size_t)i, (size_t)n));
+    }
+    if (a.t == T::Null) { if (quiet) return V(); die("indeksowanie wartości null"); }
+    die("typ " + tn(a) + " nie obsługuje indeksowania");
+}
+inline V index(const V& a, const V& k) { return index_impl(a, k, false); }
+inline V index_opt(const V& a, const V& k) { return index_impl(a, k, true); }
+inline V get_path(const V& base, std::initializer_list<V> path) { V cur = base; for (const V& p : path) cur = index(cur, p); return cur; }
+inline V get_path_opt(const V& base, std::initializer_list<V> path) { V cur = base; for (const V& p : path) cur = index_opt(cur, p); return cur; }
+inline V foreach_arr(const V& v) { if (v.t != T::Arr) die("foreach wymaga tablicy, jest " + tn(v)); return v; }
+inline size_t fe_len(const V& a) { return A(a).keys.size(); }
+inline V fe_val(const V& a, size_t i) { return A(a).vals[i]; }
+inline V fe_key(const V& a, size_t i) { return key_val(A(a).keys[i]); }
+
+// ───── porównania i operatory ─────
+inline bool ident(const V& a, const V& b) {
+    if (a.t != b.t) return false;
+    switch (a.t) {
+        case T::Null: return true; case T::Bool: return a.b == b.b; case T::Int: return a.i == b.i; case T::Float: return a.f == b.f;
+        case T::Str: return S(a) == S(b);
+        case T::Arr: { if (a.p == b.p) return true; Arr &x = A(a), &y = A(b); if (x.keys.size() != y.keys.size()) return false;
+            for (size_t i = 0; i < x.keys.size(); i++) if (!(x.keys[i] == y.keys[i]) || !ident(x.vals[i], y.vals[i])) return false; return true; }
+        default: return a.p == b.p;
+    }
+}
+inline bool eq(const V& a, const V& b) { if (isnum(a) && isnum(b) && a.t != b.t) return asf(a) == asf(b); return ident(a, b); }
+inline int cmp(const V& a, const V& b) {
+    if (a.t == T::Int && b.t == T::Int) return a.i < b.i ? -1 : a.i > b.i;
+    if (isnum(a) && isnum(b)) { double x = asf(a), y = asf(b); return x < y ? -1 : x > y; }
+    if (a.t == T::Str && b.t == T::Str) { int c = S(a).compare(S(b)); return c < 0 ? -1 : c > 0; }
+    if (a.t == T::Bool && b.t == T::Bool) return (int)a.b - (int)b.b;
+    die("nie można porównać " + tn(a) + " z " + tn(b));
+}
+inline bool lt(const V& a, const V& b) { return cmp(a, b) < 0; } inline bool gt(const V& a, const V& b) { return cmp(a, b) > 0; }
+inline bool le(const V& a, const V& b) { return cmp(a, b) <= 0; } inline bool ge(const V& a, const V& b) { return cmp(a, b) >= 0; }
+[[noreturn]] inline void bad(const char* op, const V& a, const V& b) { die(std::string("operacja ") + op + " niedostępna dla " + tn(a) + " i " + tn(b)); }
+[[noreturn]] inline void ovf() { die("przepełnienie liczby całkowitej"); }
+inline V add(const V& a, const V& b) {
+    if (a.t == T::Int && b.t == T::Int) { int64_t r; if (__builtin_add_overflow(a.i, b.i, &r)) ovf(); return V(r); }
+    if (isnum(a) && isnum(b)) return V(asf(a) + asf(b));
+    if (a.t == T::Arr && b.t == T::Arr) { V r = arr_new(); A(r) = A(a); Arr& y = A(b); for (size_t i = 0; i < y.keys.size(); i++) if (!A(r).find(y.keys[i])) A(r).put(y.keys[i], y.vals[i]); return r; }
+    bad("Add", a, b);
+}
+inline V sub(const V& a, const V& b) { if (a.t == T::Int && b.t == T::Int) { int64_t r; if (__builtin_sub_overflow(a.i, b.i, &r)) ovf(); return V(r); } if (isnum(a) && isnum(b)) return V(asf(a) - asf(b)); bad("Sub", a, b); }
+inline V mul(const V& a, const V& b) { if (a.t == T::Int && b.t == T::Int) { int64_t r; if (__builtin_mul_overflow(a.i, b.i, &r)) ovf(); return V(r); } if (isnum(a) && isnum(b)) return V(asf(a) * asf(b)); bad("Mul", a, b); }
+inline V div(const V& a, const V& b) {
+    if (!(isnum(a) && isnum(b))) bad("Div", a, b);
+    if (asf(b) == 0.0) die("dzielenie przez zero");
+    if (a.t == T::Int && b.t == T::Int) { if (b.i == -1) { if (a.i == INT64_MIN) ovf(); return V(-a.i); } if (a.i % b.i == 0) return V(a.i / b.i); }
+    return V(asf(a) / asf(b));
+}
+inline V modulo(const V& a, const V& b) { if (a.t == T::Int && b.t == T::Int) { if (b.i == 0) die("modulo przez zero"); if (b.i == -1) return V((int64_t)0); return V(a.i % b.i); } bad("Mod", a, b); }
+inline V bit_and(const V& a, const V& b) { if (a.t == T::Int && b.t == T::Int) return V(a.i & b.i); bad("BitAnd", a, b); }
+inline V bit_or(const V& a, const V& b) { if (a.t == T::Int && b.t == T::Int) return V(a.i | b.i); bad("BitOr", a, b); }
+inline V bit_xor(const V& a, const V& b) { if (a.t == T::Int && b.t == T::Int) return V(a.i ^ b.i); bad("BitXor", a, b); }
+inline V shl(const V& a, const V& b) { if (a.t == T::Int && b.t == T::Int) return V((int64_t)((uint64_t)a.i << (b.i & 63))); bad("Shl", a, b); }
+inline V shr(const V& a, const V& b) { if (a.t == T::Int && b.t == T::Int) return V(a.i >> (b.i & 63)); bad("Shr", a, b); }
+inline V bit_not(const V& a) { if (a.t == T::Int) return V(~a.i); die("operator jednoargumentowy BitNot niedostępny dla " + tn(a)); }
+inline V pow(const V& a, const V& b) {
+    if (a.t == T::Int && b.t == T::Int && b.i >= 0) {
+        int64_t r = 1, base = a.i, e = b.i; bool o = false;
+        while (e > 0) { if (e & 1) { if (__builtin_mul_overflow(r, base, &r)) { o = true; break; } } e >>= 1; if (e && __builtin_mul_overflow(base, base, &base)) { o = true; break; } }
+        if (!o) return V(r); return V(std::pow((double)a.i, (double)b.i));
+    }
+    if (isnum(a) && isnum(b)) return V(std::pow(asf(a), asf(b)));
+    bad("Pow", a, b);
+}
+inline V concat(const V& a, const V& b) { std::string o = a.t == T::Str ? S(a) : text(a); if (b.t == T::Str) o += S(b); else text_into(b, o, false); return mkstr(std::move(o)); }
+inline V neg(const V& a) { if (a.t == T::Int) { if (a.i == INT64_MIN) ovf(); return V(-a.i); } if (a.t == T::Float) return V(-a.f); die("operator jednoargumentowy Neg niedostępny dla " + tn(a)); }
+inline V chk(const V& v, const char* ty, const char* what) {
+    std::string t = ty; bool ok;
+    if (t == "int") ok = v.t == T::Int; else if (t == "float") { if (v.t == T::Int) return V((double)v.i); ok = v.t == T::Float; }
+    else if (t == "string") ok = v.t == T::Str; else if (t == "bool") ok = v.t == T::Bool; else if (t == "array") ok = v.t == T::Arr; else ok = v.t == T::Obj || v.t == T::Exc;
+    if (ok) return v; die(std::string(what) + ": oczekiwano " + t + ", otrzymano " + tn(v));
+}
+
+// ───── wbudowane ─────
+inline const std::string& ns(const V& v, const char* f, int n) { if (v.t != T::Str) die(std::string(f) + ": argument #" + std::to_string(n) + " powinien być tekstem, jest " + tn(v)); return S(v); }
+inline int64_t ni(const V& v, const char* f, int n) { if (v.t != T::Int) die(std::string(f) + ": argument #" + std::to_string(n) + " powinien być liczbą całkowitą, jest " + tn(v)); return v.i; }
+inline double nf(const V& v, const char* f, int n) { if (!isnum(v)) die(std::string(f) + ": argument #" + std::to_string(n) + " powinien być liczbą, jest " + tn(v)); return asf(v); }
+inline Arr& na(const V& v, const char* f, int n) { if (v.t != T::Arr) die(std::string(f) + ": argument #" + std::to_string(n) + " powinien być tablicą, jest " + tn(v)); return A(v); }
+inline bool is_ws(unsigned char c) { return c == \' \' || (c >= 9 && c <= 13); }
+inline std::string trim_s(const std::string& s) { size_t a = 0, b = s.size(); while (a < b && is_ws(s[a])) a++; while (b > a && is_ws(s[b - 1])) b--; return s.substr(a, b - a); }
+inline size_t u8len(unsigned char c) { return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; }
+inline std::string lossy_s(const std::string& s) {
+    std::string o; size_t i = 0, n = s.size();
+    while (i < n) {
+        unsigned char c = (unsigned char)s[i]; size_t need = 0; unsigned char lo = 0x80, hi = 0xBF;
+        if (c < 0x80) { o += (char)c; i++; continue; }
+        else if (c >= 0xC2 && c <= 0xDF) need = 1;
+        else if (c == 0xE0) { need = 2; lo = 0xA0; } else if (c >= 0xE1 && c <= 0xEC) need = 2; else if (c == 0xED) { need = 2; hi = 0x9F; } else if (c >= 0xEE && c <= 0xEF) need = 2;
+        else if (c == 0xF0) { need = 3; lo = 0x90; } else if (c >= 0xF1 && c <= 0xF3) need = 3; else if (c == 0xF4) { need = 3; hi = 0x8F; }
+        else { o += "\\xEF\\xBF\\xBD"; i++; continue; }
+        size_t j = 1; bool ok = true;
+        for (; j <= need; j++) { if (i + j >= n) { ok = false; break; } unsigned char d = (unsigned char)s[i + j]; unsigned char l = j == 1 ? lo : 0x80, h = j == 1 ? hi : 0xBF; if (d < l || d > h) { ok = false; break; } }
+        if (ok) { o.append(s, i, need + 1); i += need + 1; } else { o += "\\xEF\\xBF\\xBD"; i += j; }
+    }
+    return o;
+}
+inline V from_vec(const std::vector<V>& v) { V r = arr_new(); for (auto& x : v) A(r).put(K{true, A(r).next, ""}, x); return r; }
+inline std::vector<std::string> chars_of(const std::string& s) { std::vector<std::string> r; for (size_t i = 0; i < s.size();) { size_t n = u8len((unsigned char)s[i]); if (i + n > s.size()) n = s.size() - i; r.push_back(s.substr(i, n)); i += n; } return r; }
+inline V b_count(const V& v) { if (v.t == T::Arr) return V((int64_t)A(v).keys.size()); if (v.t == T::Str) return V((int64_t)S(v).size()); die("count: niedostępne dla " + tn(v)); }
+inline V b_strlen(const V& v) { return V((int64_t)ns(v, "strlen", 1).size()); }
+inline V b_typeof(const V& v) { if (v.t == T::Obj) return mkstr(tn(v)); if (v.t == T::Exc) return mkstr(static_cast<Exc*>(v.p.get())->kind ? "Error" : "Exception"); return mkstr(tn(v)); }
+inline V b_is_int(const V& v) { return V(v.t == T::Int); } inline V b_is_float(const V& v) { return V(v.t == T::Float); } inline V b_is_string(const V& v) { return V(v.t == T::Str); }
+inline V b_is_bool(const V& v) { return V(v.t == T::Bool); } inline V b_is_array(const V& v) { return V(v.t == T::Arr); } inline V b_is_null(const V& v) { return V(v.t == T::Null); }
+inline V b_strval(const V& v) { return v.t == T::Str ? v : mkstr(text(v)); } inline V b_boolval(const V& v) { return V(truthy(v)); }
+inline V b_intval(const V& v) {
+    switch (v.t) {
+        case T::Int: return v; case T::Float: return V((int64_t)(std::isnan(v.f) ? 0 : v.f >= 9.2233720368547758e18 ? INT64_MAX : v.f <= -9.2233720368547758e18 ? INT64_MIN : (int64_t)v.f));
+        case T::Bool: return V((int64_t)v.b); case T::Null: return V((int64_t)0);
+        case T::Str: { std::string t = trim_s(S(v)); char* e; errno = 0; long long x = strtoll(t.c_str(), &e, 10);
+            if (!t.empty() && !errno && *e == 0) return V((int64_t)x); double f = strtod(t.c_str(), &e); bool ok = !t.empty() && *e == 0; return V((int64_t)(ok && !std::isnan(f) ? (int64_t)f : 0)); }
+        default: die("intval: nie można przekonwertować " + tn(v));
+    }
+}
+inline V b_floatval(const V& v) { if (v.t == T::Int) return V((double)v.i); if (v.t == T::Float) return v; if (v.t == T::Str) { std::string t = trim_s(S(v)); char* e; double f = strtod(t.c_str(), &e); return V(!t.empty() && *e == 0 ? f : 0.0); } return V(0.0); }
+inline V b_ord(const V& v) { auto& s = ns(v, "ord", 1); if (s.empty()) die("ord: pusty tekst"); return V((int64_t)(unsigned char)s[0]); }
+inline V b_chr(const V& v) {
+    int64_t n = ni(v, "chr", 1); std::string o;
+    if (n >= 0 && n < 0x110000 && !(n >= 0xD800 && n < 0xE000)) {
+        uint32_t c = (uint32_t)n;
+        if (c < 0x80) o += (char)c; else if (c < 0x800) { o += (char)(0xC0 | c >> 6); o += (char)(0x80 | (c & 63)); }
+        else if (c < 0x10000) { o += (char)(0xE0 | c >> 12); o += (char)(0x80 | ((c >> 6) & 63)); o += (char)(0x80 | (c & 63)); }
+        else { o += (char)(0xF0 | c >> 18); o += (char)(0x80 | ((c >> 12) & 63)); o += (char)(0x80 | ((c >> 6) & 63)); o += (char)(0x80 | (c & 63)); }
+    }
+    return mkstr(o);
+}
+inline V b_trim(const V& v) { return mkstr(trim_s(ns(v, "trim", 1))); }
+inline V b_contains(const V& a, const V& b) { return V(ns(a, "contains", 1).find(ns(b, "contains", 2)) != std::string::npos); }
+inline V b_starts_with(const V& a, const V& b) { auto &x = ns(a, "starts_with", 1), &y = ns(b, "starts_with", 2); return V(y.size() <= x.size() && x.compare(0, y.size(), y) == 0); }
+inline V b_ends_with(const V& a, const V& b) { auto &x = ns(a, "ends_with", 1), &y = ns(b, "ends_with", 2); return V(y.size() <= x.size() && x.compare(x.size() - y.size(), y.size(), y) == 0); }
+inline V b_index_of(const V& a, const V& b) { size_t p = ns(a, "index_of", 1).find(ns(b, "index_of", 2)); return V(p == std::string::npos ? (int64_t)-1 : (int64_t)p); }
+inline V b_repeat(const V& a, const V& b) { auto& x = ns(a, "repeat", 1); int64_t n = ni(b, "repeat", 2); std::string o; for (int64_t i = 0; i < n; i++) o += x; return mkstr(o); }
+inline V b_substr(const V& s, const V& a, const V& l = V()) {
+    auto& x = ns(s, "substr", 1); int64_t len = (int64_t)x.size(), st = ni(a, "substr", 2);
+    if (st < 0) { st = len + st; if (st < 0) st = 0; } if (st > len) st = len;
+    int64_t n; if (l.t == T::Int) { n = l.i >= 0 ? l.i : len - st + l.i; if (n < 0) n = 0; } else n = len - st;
+    if (st + n > len) n = len - st; return mkstr(lossy_s(x.substr((size_t)st, (size_t)n)));
+}
+inline V b_join(const V& a, const V& sep) { Arr& x = na(a, "join", 1); std::string o; for (size_t i = 0; i < x.vals.size(); i++) { if (i && sep.t == T::Str) o += S(sep); text_into(x.vals[i], o, false); } return mkstr(o); }
+inline V b_in_array(const V& n, const V& arr) { Arr& x = na(arr, "in_array", 2); for (auto& v : x.vals) if (ident(v, n)) return V(true); return V(false); }
+inline V b_range(const V& a, const V& b) { int64_t x = ni(a, "range", 1), y = ni(b, "range", 2); std::vector<V> r; if (x <= y) { for (int64_t i = x;; i++) { r.push_back(V(i)); if (i == y) break; } } else { for (int64_t i = x;; i--) { r.push_back(V(i)); if (i == y) break; } } return from_vec(r); }
+inline V b_keys(const V& a) { Arr& x = na(a, "keys", 1); std::vector<V> r; for (auto& k : x.keys) r.push_back(key_val(k)); return from_vec(r); }
+inline V b_values(const V& a) { Arr& x = na(a, "values", 1); return from_vec(x.vals); }
+inline V b_has_key(const V& a, const V& k) { Arr& x = na(a, "has_key", 1); return V(x.find(norm_key(k)) != nullptr); }
+inline V b_upper(const V& v) { std::string s = ns(v, "upper", 1); for (auto& c : s) if (c >= \'a\' && c <= \'z\') c -= 32; return mkstr(s); }
+inline V b_lower(const V& v) { std::string s = ns(v, "lower", 1); for (auto& c : s) if (c >= \'A\' && c <= \'Z\') c += 32; return mkstr(s); }
+inline V b_replace(const V& a, const V& f, const V& t) {
+    auto &s = ns(a, "replace", 1), &x = ns(f, "replace", 2), &y = ns(t, "replace", 3); if (x.empty()) return a;
+    std::string o; size_t i = 0; for (;;) { size_t p = s.find(x, i); if (p == std::string::npos) break; o.append(s, i, p - i); o += y; i = p + x.size(); } o.append(s, i, std::string::npos); return mkstr(o);
+}
+inline V b_split(const V& a, const V& sep) {
+    auto &s = ns(a, "split", 1), &x = ns(sep, "split", 2); std::vector<V> r;
+    if (x.empty()) { for (auto& c : chars_of(s)) r.push_back(mkstr(c)); return from_vec(r); }
+    size_t i = 0; for (;;) { size_t p = s.find(x, i); if (p == std::string::npos) { r.push_back(mkstr(s.substr(i))); break; } r.push_back(mkstr(s.substr(i, p - i))); i = p + x.size(); }
+    return from_vec(r);
+}
+inline V b_chars(const V& a) { std::vector<V> r; for (auto& c : chars_of(ns(a, "chars", 1))) r.push_back(mkstr(c)); return from_vec(r); }
+inline V pad_impl(const V& a, const V& n, const V& p, bool left, const char* f) {
+    auto& s = ns(a, f, 1); int64_t w = ni(n, f, 2); if (w < 0) w = 0;
+    std::string pc = " "; if (p.t == T::Str && !S(p).empty()) { size_t k = u8len((unsigned char)S(p)[0]); if (k > S(p).size()) k = S(p).size(); pc = S(p).substr(0, k); }
+    int64_t l = 0; for (unsigned char c : s) if ((c & 0xC0) != 0x80) l++; if (l >= w) return a;
+    std::string padding; for (int64_t i = 0; i < w - l; i++) padding += pc; return mkstr(left ? padding + s : s + padding);
+}
+inline V b_pad_left(const V& a, const V& n, const V& p = V()) { return pad_impl(a, n, p, true, "pad_left"); }
+inline V b_pad_right(const V& a, const V& n, const V& p = V()) { return pad_impl(a, n, p, false, "pad_right"); }
+inline V b_array_slice(const V& a, const V& s, const V& l = V()) {
+    Arr& x = na(a, "array_slice", 1); int64_t len = (int64_t)x.keys.size(), st = ni(s, "array_slice", 2);
+    if (st < 0) { st = len + st; if (st < 0) st = 0; } if (st > len) st = len;
+    int64_t n = l.t == T::Int ? l.i : len; if (n < 0) n = 0; int64_t end = st + n; if (end > len) end = len;
+    std::vector<V> r(x.vals.begin() + st, x.vals.begin() + end); return from_vec(r);
+}
+inline V b_reverse(const V& a) {
+    if (a.t == T::Str) { auto c = chars_of(S(a)); std::string o; for (size_t i = c.size(); i > 0; i--) o += c[i - 1]; return mkstr(o); }
+    if (a.t != T::Arr) die("reverse: niedostępne dla " + tn(a)); std::vector<V> r(A(a).vals.rbegin(), A(a).vals.rend()); return from_vec(r);
+}
+inline std::vector<V> msort(std::vector<V> v) {
+    if (v.size() < 2) return v; size_t m = v.size() / 2; auto l = msort(std::vector<V>(v.begin(), v.begin() + m)); auto r = msort(std::vector<V>(v.begin() + m, v.end()));
+    std::vector<V> o; size_t i = 0, j = 0; while (i < l.size() && j < r.size()) { if (cmp(r[j], l[i]) < 0) o.push_back(r[j++]); else o.push_back(l[i++]); }
+    while (i < l.size()) o.push_back(l[i++]); while (j < r.size()) o.push_back(r[j++]); return o;
+}
+inline V b_sort(const V& a) { return from_vec(msort(na(a, "sort", 1).vals)); }
+inline V b_push(const V& a, const V& v) { na(a, "push", 1); V r = a; set_path(r, {PK()}, v); return r; }
+inline V b_dump(const V& v) { std::string o; text_into(v, o, true); o += \'\\n\'; outb(o); return V(); }
+inline int first_c(const V& v, const char* f) { auto& s = ns(v, f, 1); return s.empty() ? -1 : (unsigned char)s[0]; }
+inline V b_is_digit(const V& v) { int c = first_c(v, "is_digit"); return V(c >= \'0\' && c <= \'9\'); }
+inline V b_is_alpha(const V& v) { int c = first_c(v, "is_alpha"); return V(c >= 0 && (isalpha(c) || c == \'_\' || c >= 0x80)); }
+inline V b_is_alnum(const V& v) { int c = first_c(v, "is_alnum"); return V(c >= 0 && (isalnum(c) || c == \'_\' || c >= 0x80)); }
+inline V b_is_space(const V& v) { int c = first_c(v, "is_space"); return V(c >= 0 && is_ws((unsigned char)c)); }
+inline V b_is_hex_digit(const V& v) { int c = first_c(v, "is_hex_digit"); return V(c >= 0 && isxdigit(c)); }
+inline V b_to_hex(const V& v) { char t[32]; snprintf(t, sizeof t, "%llx", (unsigned long long)ni(v, "to_hex", 1)); return mkstr(t); }
+inline V b_read_line() { flush(); std::string o; int c; bool any = false; while ((c = getchar()) != EOF) { any = true; if (c == \'\\n\') break; o += (char)c; } if (!any) return V(); while (!o.empty() && o.back() == \'\\r\') o.pop_back(); return mkstr(o); }
+inline V b_zs_obj_new(const V& cls) { V v; v.t = T::Obj; auto o = std::make_shared<Obj>(); o->cls = ns(cls, "zs_obj_new", 1); v.p = o; return v; }
+inline V b_zs_obj_class(const V& o) { return o.t == T::Obj ? mkstr(static_cast<Obj*>(o.p.get())->cls) : V(); }
+inline V b_zs_obj_get(const V& o, const V& name) {
+    const std::string& n = ns(name, "zs_obj_get", 2);
+    if (o.t != T::Obj) { if (o.t == T::Null) die("dostęp do właściwości `" + n + "` wartości null"); die("dostęp do właściwości `" + n + "` typu " + tn(o)); }
+    Obj* x = static_cast<Obj*>(o.p.get()); V* e = x->f.find(norm_key(name)); if (!e) die("obiekt klasy " + x->cls + " nie ma właściwości " + n); return *e;
+}
+inline V b_zs_obj_take(const V& o, const V& name) { V v = b_zs_obj_get(o, name); static_cast<Obj*>(o.p.get())->f.put(norm_key(name), V()); return v; }
+inline V b_zs_obj_set(const V& o, const V& name, const V& v) { if (o.t != T::Obj) die("zapis właściwości `" + ns(name, "zs_obj_set", 2) + "` na wartości typu " + tn(o)); static_cast<Obj*>(o.p.get())->f.put(norm_key(name), v); return v; }
+inline V b_zs_obj_put(const V& o, const V& name, const V& v) { return b_zs_obj_set(o, name, v); }
+inline V b_zs_no_method(const V& o, const V& name) { const std::string& n = ns(name, "zs_no_method", 2); if (o.t == T::Obj) die("klasa " + tn(o) + " nie ma metody " + n); die("wywołanie metody `" + n + "` na wartości typu " + tn(o)); }
+inline V b_zs_no_class(const V& name) { die("nieznana klasa " + ns(name, "zs_no_class", 1)); }
+inline V b_zs_mkfn(const V& id, const V& cap) { V v; v.t = T::Fn; v.p = std::make_shared<Fn>(Fn{id, cap}); return v; }
+inline V b_zs_fn_id(const V& f) { if (f.t == T::Fn) return static_cast<Fn*>(f.p.get())->id; if (f.t == T::Str) return f; return V(); }
+inline V b_zs_fn_cap(const V& f) { return f.t == T::Fn ? static_cast<Fn*>(f.p.get())->cap : V(); }
+inline V b_is_callable(const V& f) { return V(f.t == T::Fn); }
+inline V b_zs_sget(const V& n) { V* e = g_statics.find(norm_key(n)); return e ? *e : V(); }
+inline V b_zs_sset(const V& n, const V& v) { g_statics.put(norm_key(n), v); return v; }
+
+// ───── moduły ─────
+inline V assoc(std::initializer_list<std::pair<const char*, V>> p) { V r = arr_new(); for (auto& kv : p) A(r).put(K{false, 0, kv.first}, kv.second); return r; }
+[[noreturn]] inline void io_die(const std::string& p, int e) { die(p + ": " + strerror(e)); }
+inline bool is_file_p(const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode); }
+inline bool is_dir_p(const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode); }
+inline V m_Math_sqrt(const V& v) { return V(std::sqrt(nf(v, "Math.sqrt", 1))); }
+inline V m_Math_floor(const V& v) { return V((int64_t)std::floor(nf(v, "Math.floor", 1))); }
+inline V m_Math_ceil(const V& v) { return V((int64_t)std::ceil(nf(v, "Math.ceil", 1))); }
+inline V m_Math_round(const V& v) { return V((int64_t)std::round(nf(v, "Math.round", 1))); }
+inline V m_Math_abs(const V& v) { if (v.t == T::Int) { if (v.i == INT64_MIN) ovf(); return V(v.i < 0 ? -v.i : v.i); } if (v.t == T::Float) return V(std::fabs(v.f)); die("Math.abs: " + tn(v)); }
+inline V m_Math_pow(const V& a, const V& b) { return pow(a, b); }
+inline V m_Math_min(const V& a, const V& b) { return cmp(a, b) <= 0 ? a : b; }
+inline V m_Math_max(const V& a, const V& b) { return cmp(a, b) <= 0 ? b : a; }
+inline V m_System_args() { std::vector<V> r; for (auto& a : g_args) r.push_back(mkstr(a)); return from_vec(r); }
+inline V m_System_env(const V& k) { const char* e = getenv(ns(k, "System.env", 1).c_str()); return e ? mkstr(e) : V(); }
+inline V m_System_os() { return mkstr("linux"); }
+inline V m_System_architecture() {
+#if defined(__x86_64__)
+    return mkstr("x86_64");
+#elif defined(__aarch64__)
+    return mkstr("aarch64");
+#else
+    return mkstr("unknown");
+#endif
+}
+inline V m_System_time() { return V(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count()); }
+inline V m_System_cpuCount() { long n = sysconf(_SC_NPROCESSORS_ONLN); return V((int64_t)(n > 0 ? n : 1)); }
+inline V m_System_version() { return mkstr("0.0.1"); }
+inline V m_System_dirname(const V& p) {
+    auto& s = ns(p, "System.dirname", 1); int64_t i = (int64_t)s.size(); while (i > 1 && s[i - 1] == \'/\') i--; while (i > 0 && s[i - 1] != \'/\') i--; while (i > 1 && s[i - 1] == \'/\') i--;
+    if (i == 0) return mkstr("."); if (i == 1 && s[0] == \'/\') return mkstr("/"); return mkstr(s.substr(0, (size_t)i));
+}
+inline bool manifest_member(const std::string& toml, const std::string& name, std::string& out) {
+    std::ifstream f(toml); if (!f) return false; std::string ln;
+    while (std::getline(f, ln)) {
+        size_t p = ln.find_first_not_of(" \\t"); if (p == std::string::npos) continue; if (ln.compare(p, name.size(), name) != 0) continue; p += name.size();
+        p = ln.find_first_not_of(" \\t", p); if (p == std::string::npos || ln[p] != \'=\') continue; p = ln.find_first_not_of(" \\t", p + 1); if (p == std::string::npos || ln[p] != \'"\') continue;
+        size_t e = ln.find(\'"\', p + 1); if (e == std::string::npos) continue; out = ln.substr(p + 1, e - p - 1); return true;
+    }
+    return false;
+}
+inline bool with_ext(const std::string& base, std::string& out) { for (const char* e : {".zsharp", ".zs"}) { std::string c = base + e; if (is_file_p(c)) { out = c; return true; } } return false; }
+inline std::string dirn(const std::string& p) { size_t s = p.rfind(\'/\'); return s == std::string::npos ? "." : p.substr(0, s); }
+inline V m_System_resolveImport(const V& segs, const V& dir) {
+    Arr& sa = na(segs, "System.resolveImport", 1); std::string here = ns(dir, "System.resolveImport", 2); std::vector<std::string> names; for (auto& v : sa.vals) names.push_back(text(v));
+    if (names.empty()) return V();
+    if (names[0] == "Workspace" && names.size() >= 2) {
+        std::string cur = here;
+        for (int up = 0; up < 40; up++) {
+            for (const char* sub : {"", "/Z-Sharp"}) {
+                std::string mem; if (manifest_member(cur + sub + "/Z#.toml", names[1], mem)) {
+                    std::string base = cur + sub + "/" + mem;
+                    if (is_file_p(base)) { for (size_t k = 2; k < names.size(); k++) { std::string nb; if (!with_ext(dirn(base) + "/" + names[k], nb)) return V(); base = nb; } return mkstr(base); }
+                }
+            }
+            size_t sl = cur.rfind(\'/\');
+            if (sl == std::string::npos || sl == 0) { if (cur != "/" && cur != ".") cur = "."; else break; if (up > 0 && cur == ".") break; } else cur.resize(sl);
+            if (cur == "." && up > 0) { char cw[4096]; if (!getcwd(cw, sizeof cw)) break; cur = cw; }
+        }
+        return V();
+    }
+    if (names[0] == "Std" && names.size() == 2) {
+        std::string lo = names[1]; for (auto& c : lo) c = (char)tolower((unsigned char)c);
+        if (const char* e1 = getenv("ZS_STD")) { std::string p = std::string(e1) + "/" + lo + ".zsharp"; if (is_file_p(p)) return mkstr(p); }
+        if (const char* e2 = getenv("ZS_HOME")) { std::string p = std::string(e2) + "/stdlib/" + lo + ".zsharp"; if (is_file_p(p)) return mkstr(p); }
+        return V();
+    }
+    std::vector<std::string> dirs{here}; char cw[4096]; if (getcwd(cw, sizeof cw)) dirs.push_back(cw);
+    if (const char* zp = getenv("ZS_PATH")) { std::stringstream ss(zp); std::string t; while (std::getline(ss, t, \':\')) if (!t.empty()) dirs.push_back(t); }
+    std::string joined; for (size_t i = 0; i < names.size(); i++) joined += (i ? "/" : "") + names[i];
+    for (auto& d : dirs) { std::string o; if (with_ext(d + "/" + joined, o)) return mkstr(o); }
+    return V();
+}
+inline V m_System_setEnv(const V& k, const V& v) { setenv(ns(k, "System.setEnv", 1).c_str(), text(v).c_str(), 1); return V(); }
+inline V m_System_unsetEnv(const V& k) { unsetenv(ns(k, "System.unsetEnv", 1).c_str()); return V(); }
+inline V m_System_environ() { std::map<std::string, std::string> m; for (char** e = environ; e && *e; e++) { std::string s = *e; size_t p = s.find(\'=\'); if (p != std::string::npos) m[s.substr(0, p)] = s.substr(p + 1); } V r = arr_new(); for (auto& kv : m) A(r).put(K{false, 0, kv.first}, mkstr(kv.second)); return r; }
+inline V m_System_cwd() { char cw[4096]; if (!getcwd(cw, sizeof cw)) return V(); return mkstr(cw); }
+inline V m_System_chdir(const V& p) { if (chdir(ns(p, "System.chdir", 1).c_str())) io_die(S(p), errno); return V(); }
+inline V m_System_pid() { return V((int64_t)getpid()); }
+inline V m_System_hostname() { char h[256]; if (gethostname(h, sizeof h)) return mkstr(""); return mkstr(h); }
+inline V m_System_bytes(const V& s) { std::vector<V> r; for (unsigned char c : ns(s, "System.bytes", 1)) r.push_back(V((int64_t)c)); return from_vec(r); }
+inline V m_System_fromBytes(const V& a) { std::string o; for (auto& v : na(a, "System.fromBytes", 1).vals) o += (char)(v.t == T::Int ? v.i : 0); return mkstr(lossy_s(o)); }
+inline V m_System_nowNanos() { return V((int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count()); }
+inline V m_System_monotonic() { static auto t0 = std::chrono::steady_clock::now(); return V((int64_t)(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count() + 1000000000LL)); }
+inline V m_System_sleep(const V& ms) { flush(); int64_t m = ni(ms, "System.sleep", 1); if (m > 0) std::this_thread::sleep_for(std::chrono::milliseconds(m)); return V(); }
+inline V m_System_localOffset(const V& t) { time_t x = (time_t)ni(t, "System.localOffset", 1); struct tm tm; memset(&tm, 0, sizeof tm); localtime_r(&x, &tm); return V((int64_t)tm.tm_gmtoff); }
+inline V m_System_gc() { return V(); } inline V m_System_gcStats() { return arr_new(); }
+inline V m_File_read(const V& p) { std::ifstream f(ns(p, "File.read", 1), std::ios::binary); if (!f) io_die(S(p), errno ? errno : ENOENT); std::stringstream ss; ss << f.rdbuf(); return mkstr(ss.str()); }
+inline V file_put(const V& p, const V& d, bool app, const char* fn) { std::ofstream f(ns(p, fn, 1), std::ios::binary | (app ? std::ios::app : std::ios::trunc)); if (!f) io_die(S(p), errno ? errno : ENOENT); std::string t = text(d); f.write(t.data(), (std::streamsize)t.size()); return V(); }
+inline V m_File_write(const V& p, const V& d) { return file_put(p, d, false, "File.write"); }
+inline V m_File_append(const V& p, const V& d) { return file_put(p, d, true, "File.append"); }
+inline V m_File_exists(const V& p) { return V(is_file_p(ns(p, "File.exists", 1))); }
+inline V m_File_delete(const V& p) { if (unlink(ns(p, "File.delete", 1).c_str())) io_die(S(p), errno); return V(); }
+inline V m_File_stat(const V& p) {
+    struct stat st; if (lstat(ns(p, "File.stat", 1).c_str(), &st)) return V();
+    const char* kind = S_ISLNK(st.st_mode) ? "link" : S_ISDIR(st.st_mode) ? "dir" : S_ISREG(st.st_mode) ? "file" : "other";
+    return assoc({{"kind", mkstr(kind)}, {"size", V((int64_t)st.st_size)}, {"mtime", V((int64_t)st.st_mtime)}, {"mode", V((int64_t)(st.st_mode & 07777))}});
+}
+inline V m_File_rename(const V& a, const V& b) { if (rename(ns(a, "File.rename", 1).c_str(), ns(b, "File.rename", 2).c_str())) io_die(S(a), errno); return V(); }
+inline V m_File_realpath(const V& p) { char r[PATH_MAX]; if (!realpath(ns(p, "File.realpath", 1).c_str(), r)) io_die(S(p), errno); return mkstr(r); }
+inline V m_File_chmod(const V& p, const V& m) { if (chmod(ns(p, "File.chmod", 1).c_str(), (mode_t)ni(m, "File.chmod", 2))) io_die(S(p), errno); return V(); }
+inline V m_File_symlink(const V& t, const V& l) { if (symlink(ns(t, "File.symlink", 1).c_str(), ns(l, "File.symlink", 2).c_str())) io_die(S(l), errno); return V(); }
+inline V m_File_readlink(const V& p) { char b[PATH_MAX]; ssize_t n = readlink(ns(p, "File.readlink", 1).c_str(), b, sizeof b - 1); if (n < 0) io_die(S(p), errno); return mkstr(std::string(b, (size_t)n)); }
+inline V m_Directory_create(const V& p) { std::string t = ns(p, "Directory.create", 1); for (size_t i = 1; i < t.size(); i++) if (t[i] == \'/\') { std::string q = t.substr(0, i); mkdir(q.c_str(), 0777); } if (mkdir(t.c_str(), 0777) && errno != EEXIST) io_die(t, errno); return V(); }
+inline V m_Directory_exists(const V& p) { return V(is_dir_p(ns(p, "Directory.exists", 1))); }
+inline V m_Directory_list(const V& p) {
+    DIR* d = opendir(ns(p, "Directory.list", 1).c_str()); if (!d) io_die(S(p), errno); std::vector<std::string> n; while (dirent* e = readdir(d)) { std::string s = e->d_name; if (s != "." && s != "..") n.push_back(s); } closedir(d);
+    std::sort(n.begin(), n.end()); std::vector<V> r; for (auto& s : n) r.push_back(mkstr(s)); return from_vec(r);
+}
+inline V m_Directory_remove(const V& p) { if (rmdir(ns(p, "Directory.remove", 1).c_str())) io_die(S(p), errno); return V(); }
+inline std::vector<std::string> argv_of(const V& cmd, const V& args, const char* f) { std::vector<std::string> a{ns(cmd, f, 1)}; for (auto& v : na(args, f, 2).vals) a.push_back(text(v)); return a; }
+inline int spawn_run(const std::vector<std::string>& a, bool capture, std::string* so, std::string* se) {
+    flush(); int po[2] = {-1, -1}, pe[2] = {-1, -1}; if (capture && (pipe(po) || pipe(pe))) io_die(a[0], errno);
+    pid_t pid = fork(); if (pid < 0) io_die(a[0], errno);
+    if (pid == 0) {
+        if (capture) { dup2(po[1], 1); dup2(pe[1], 2); close(po[0]); close(pe[0]); close(po[1]); close(pe[1]); }
+        std::vector<char*> av; for (auto& s : a) av.push_back(const_cast<char*>(s.c_str())); av.push_back(nullptr);
+        execvp(av[0], av.data()); fprintf(stderr, "%s: %s\\n", av[0], strerror(errno)); _exit(127);
+    }
+    if (capture) {
+        close(po[1]); close(pe[1]); bool fo = true, fe = true; char t[8192];
+        while (fo || fe) {
+            fd_set fs; FD_ZERO(&fs); int mx = 0; if (fo) { FD_SET(po[0], &fs); mx = po[0]; } if (fe) { FD_SET(pe[0], &fs); if (pe[0] > mx) mx = pe[0]; }
+            if (select(mx + 1, &fs, nullptr, nullptr, nullptr) < 0) { if (errno == EINTR) continue; break; }
+            if (fo && FD_ISSET(po[0], &fs)) { ssize_t n = read(po[0], t, sizeof t); if (n <= 0) fo = false; else so->append(t, (size_t)n); }
+            if (fe && FD_ISSET(pe[0], &fs)) { ssize_t n = read(pe[0], t, sizeof t); if (n <= 0) fe = false; else se->append(t, (size_t)n); }
+        }
+        close(po[0]); close(pe[0]);
+    }
+    int st; waitpid(pid, &st, 0); return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+inline V m_Process_run(const V& c, const V& a) { std::string so, se; int rc = spawn_run(argv_of(c, a, "Process.run"), true, &so, &se); return assoc({{"status", V((int64_t)rc)}, {"stdout", mkstr(lossy_s(so))}, {"stderr", mkstr(lossy_s(se))}}); }
+inline V m_Process_exec(const V& c, const V& a) { return V((int64_t)spawn_run(argv_of(c, a, "Process.exec"), false, nullptr, nullptr)); }
+#define ZS_NOSOCK(n) inline V m_Socket_##n(const V& = V(), const V& = V(), const V& = V(), const V& = V()) { die("Socket." #n ": niedostępne w celu cpp (użyj celu c / zsc)"); }
+ZS_NOSOCK(tcpConnect) ZS_NOSOCK(tcpListen) ZS_NOSOCK(accept) ZS_NOSOCK(read) ZS_NOSOCK(write) ZS_NOSOCK(close) ZS_NOSOCK(setTimeout) ZS_NOSOCK(udpBind) ZS_NOSOCK(sendTo) ZS_NOSOCK(recvFrom) ZS_NOSOCK(resolve) ZS_NOSOCK(localAddr) ZS_NOSOCK(peerAddr)
+
+// ───── program ─────
+template <class... Ar> inline V echo(const Ar&... a) { std::string o; bool first = true; ((o += (first ? "" : " "), first = false, text_into(a, o, false)), ...); o += \'\\n\'; outb(o); return V(); }
+template <class... Ar> inline V necho(const Ar&... a) { std::string o; (text_into(a, o, false), ...); outb(o); return V(); }
+template <class... Ar> inline V eecho(const Ar&... a) { std::string o; bool first = true; ((o += (first ? "" : " "), first = false, text_into(a, o, false)), ...); o += \'\\n\'; errb(o); return V(); }
+[[noreturn]] inline V exit(const V& c = V()) { flush(); throw ExitCode{c.t == T::Int ? (int)c.i : 0}; }
+inline int run(int argc, char** argv, void (*top)(), V (*mainf)(), bool calls_main) {
+    for (int i = 0; i < argc; i++) g_args.push_back(argv[i]);
+    int rc = 0;
+    try { top(); if (mainf && !calls_main) { V r = mainf(); if (r.t == T::Int) rc = (int)r.i; } }
+    catch (ExitCode& e) { rc = e.code; }
+    catch (Throw& t) {
+        flush(); const V& v = t.v;
+        if (v.t == T::Obj) { Obj* o = static_cast<Obj*>(v.p.get()); V* l = o->f.find(K{false, 0, "line"}); V* m = o->f.find(K{false, 0, "message"});
+            errb("Nieobsłużony wyjątek " + o->cls + ": " + (m ? text(*m) : "null") + " (linia " + std::to_string(l && l->t == T::Int ? l->i : 0) + ")\\n"); }
+        else { Exc* e = static_cast<Exc*>(v.p.get()); errb(std::string("Nieobsłużony wyjątek ") + (e->kind ? "Error" : "Exception") + ": " + text(e->msg) + " (linia " + std::to_string(e->line) + ")\\n"); }
+        rc = 1;
+    }
+    flush(); return rc;
+}
+}  // namespace zs
+'; }
+    if ($name === "zs_runtime.js") { return '"use strict";
+// Runtime Z# dla celu js (Node >= 16). Semantyka zgodna z runtime/native/zs_rt.c:
+//  int = number (bezpieczny zakres) albo bigint (do int64, przepełnienie = błąd), float = Z.F, napisy = bajty UTF-8
+//  (strlen/substr/index_of po bajtach), tablice uporządkowane z kopiowaniem przy zapisie (rc), wyjątki ZExc / ZObj.
+const fs = require("fs");
+const cp = require("child_process");
+const nodePath = require("path");
+
+class F { constructor(v) { this.v = v; } }
+class ZExc { constructor(kind, msg) { this.kind = kind; this.msg = msg; this.line = 0; } }
+class ZObj { constructor(cls) { this.cls = cls; this.f = new ZArr(); } }
+class ZFn { constructor(id, cap) { this.id = id; this.cap = cap; } }
+class ZArr {
+  constructor() { this.keys = []; this.vals = []; this.map = new Map(); this.next = 0; this.rc = 1; }
+}
+const MIN64 = -(2n ** 63n), MAX64 = 2n ** 63n - 1n;
+
+// ───── wyjście (buforowane, bajtowo-bezpieczne) ─────
+let outBuf = [], outLen = 0;
+function flush() { if (outLen) { const s = outBuf.join(""); outBuf = []; outLen = 0; writeAll(1, s); } }
+function writeAll(fd, s) {
+  const b = Buffer.from(s, "utf8"); let off = 0;
+  while (off < b.length) {
+    try { off += fs.writeSync(fd, b, off, b.length - off); }
+    catch (e) { if (e.code === "EAGAIN") continue; if (e.code === "EPIPE") return; throw e; }
+  }
+}
+function out(s) { outBuf.push(s); outLen += s.length; if (outLen > 65536) flush(); }
+function err(s) { flush(); writeAll(2, s); }
+
+let curLine = 0;
+function setLine(n) { curLine = n; }
+function raise(e) {
+  if (e instanceof ZExc) { if (e.line === 0) e.line = curLine; }
+  else if (e instanceof ZObj) { const l = e.f.get("line"); if (!(typeof l === "number") || l === 0) aset(e.f, "line", curLine); }
+  throw e;
+}
+function die(msg) { const e = new ZExc(1, msg); e.line = curLine; throw e; }
+function throwV(x) { if (!(x instanceof ZExc) && !(x instanceof ZObj)) die("throw wymaga obiektu typu Throwable"); raise(x); }
+function toExc(e) {
+  if (e instanceof ZExc || e instanceof ZObj) return e;
+  if (e && e.__exit) throw e;
+  if (e instanceof RangeError) { const x = new ZExc(1, "przepełnienie stosu: " + e.message); x.line = curLine; return x; }
+  throw e;
+}
+function excIs(x, kind) { return x instanceof ZExc && (kind === 0 || x.kind === kind); }
+function getMessage(x) { if (!(x instanceof ZExc)) die("wywołanie metody `getMessage` na wartości typu " + tn(x)); return x.msg; }
+
+// ───── typy ─────
+const isInt = v => typeof v === "number" || typeof v === "bigint";
+const isNum = v => isInt(v) || v instanceof F;
+function tn(v) {
+  if (v === null) return "null"; if (typeof v === "boolean") return "bool"; if (isInt(v)) return "int";
+  if (v instanceof F) return "float"; if (typeof v === "string") return "string"; if (v instanceof ZArr) return "array";
+  if (v instanceof ZObj) return v.cls; if (v instanceof ZFn) return "function"; return "object";
+}
+const asF = v => v instanceof F ? v.v : Number(v);
+const normI = b => (b >= -9007199254740991n && b <= 9007199254740991n) ? Number(b) : b;
+function chkI(b) { if (b < MIN64 || b > MAX64) die("przepełnienie liczby całkowitej"); return normI(b); }
+
+// ───── bajty UTF-8 ─────
+const NONASCII = /[^\\x00-\\x7f]/;
+const bl = s => NONASCII.test(s) ? Buffer.byteLength(s, "utf8") : s.length;
+const toB = s => Buffer.from(s, "utf8");
+const fromB = b => b.toString("utf8");
+
+// ───── tekst ─────
+function fmtFloat(f) {
+  if (Number.isNaN(f)) return "NaN";
+  if (!Number.isFinite(f)) return f > 0 ? "Infinity" : "-Infinity";
+  if (Math.floor(f) === f && Math.abs(f) < 1e15) return (Object.is(f, -0) ? "-0" : String(f)) + ".0";
+  let s = String(f);
+  if (s.indexOf("e") < 0) return s;
+  const neg = s[0] === "-"; if (neg) s = s.slice(1);
+  const [m, ex] = s.split("e"); const e = parseInt(ex, 10);
+  const dot = m.indexOf("."); const digits = m.replace(".", ""); const ip = dot < 0 ? m.length : dot; const point = ip + e;
+  let r;
+  if (point <= 0) r = "0." + "0".repeat(-point) + digits;
+  else if (point >= digits.length) r = digits + "0".repeat(point - digits.length);
+  else r = digits.slice(0, point) + "." + digits.slice(point);
+  return (neg ? "-" : "") + r;
+}
+function dumpStr(s) {
+  let o = \'"\';
+  const b = toB(s);
+  for (let i = 0; i < b.length; i++) {
+    const c = b[i];
+    if (c === 34) o += \'\\\\"\'; else if (c === 92) o += "\\\\\\\\"; else if (c === 10) o += "\\\\n"; else if (c === 13) o += "\\\\r";
+    else if (c === 9) o += "\\\\t"; else if (c === 0) o += "\\\\0"; else if (c < 0x20 || c === 0x7f) o += "\\\\u{" + c.toString(16) + "}";
+    else if (c < 0x80) o += String.fromCharCode(c);
+    else { let j = i + 1; while (j < b.length && (b[j] & 0xC0) === 0x80) j++; o += fromB(b.subarray(i, j)); i = j - 1; }
+  }
+  return o + \'"\';
+}
+function text(v, dump) {
+  if (v === null) return "null"; if (v === true) return "true"; if (v === false) return "false";
+  if (typeof v === "number") return String(v); if (typeof v === "bigint") return v.toString();
+  if (v instanceof F) return fmtFloat(v.v);
+  if (typeof v === "string") return dump ? dumpStr(v) : v;
+  if (v instanceof ZArr) {
+    let seq = true; for (let i = 0; i < v.keys.length; i++) if (v.keys[i] !== i) { seq = false; break; }
+    const p = [];
+    for (let i = 0; i < v.keys.length; i++) {
+      const k = v.keys[i];
+      p.push((seq ? "" : (typeof k === "string" ? dumpStr(k) : String(k)) + " => ") + text(v.vals[i], true));
+    }
+    return "[" + p.join(", ") + "]";
+  }
+  if (v instanceof ZObj) return "<object " + v.cls + ">";
+  if (v instanceof ZFn) return "<function>";
+  if (v instanceof ZExc) return v.kind ? "<object Error>" : "<object Exception>";
+  return "<object>";
+}
+function truthy(v) {
+  if (v === null || v === false) return false; if (v === true) return true;
+  if (typeof v === "number") return v !== 0; if (typeof v === "bigint") return v !== 0n;
+  if (v instanceof F) return v.v !== 0; if (typeof v === "string") return !(v === "" || v === "0");
+  if (v instanceof ZArr) return v.keys.length > 0; return true;
+}
+
+// ───── tablice ─────
+const mk = k => typeof k === "string" ? "s" + k : (typeof k === "bigint" ? "b" + k : k);
+function arrNew() { return new ZArr(); }
+function dup(v) { if (v instanceof ZArr) v.rc++; return v; }
+function arrCopy(o) {
+  const a = new ZArr(); a.keys = o.keys.slice(); a.vals = o.vals.slice(); a.next = o.next;
+  for (let i = 0; i < a.keys.length; i++) { a.map.set(mk(a.keys[i]), i); if (a.vals[i] instanceof ZArr) a.vals[i].rc++; }
+  return a;
+}
+function wr(v) {
+  if (v === null) return new ZArr();
+  if (!(v instanceof ZArr)) die("nie można indeksować wartości typu " + tn(v) + " przy zapisie");
+  if (v.rc > 1) { v.rc--; return arrCopy(v); }
+  return v;
+}
+function normKey(k) {
+  if (typeof k === "number" || typeof k === "bigint") return k;
+  if (typeof k === "boolean") return k ? 1 : 0;
+  if (k instanceof F) { if (Number.isFinite(k.v) && Math.floor(k.v) === k.v) return normI(BigInt(k.v)); }
+  else if (typeof k === "string") {
+    const n = k.length;
+    if (n > 0 && n <= 20 && /^-?(0|[1-9][0-9]*)$/.test(k) && k !== "-0") { const b = BigInt(k); if (b >= MIN64 && b <= MAX64) return normI(b); }
+    return k;
+  }
+  die("niepoprawny klucz tablicy typu " + tn(k));
+}
+function put(a, k, v) {
+  const m = mk(k); const i = a.map.get(m);
+  if (i !== undefined) { a.vals[i] = v; return; }
+  a.map.set(m, a.keys.length); a.keys.push(k); a.vals.push(v);
+  if (typeof k === "number" && k >= a.next) a.next = k + 1;
+  else if (typeof k === "bigint" && k >= BigInt(a.next)) a.next = Number(k) + 1;
+}
+ZArr.prototype.get = function (k) { const i = this.map.get(mk(k)); return i === undefined ? null : this.vals[i]; };
+function apush(a, v) { put(a, a.next, v); return v; }
+function aset(a, k, v) { if (!(a instanceof ZArr)) die("nie można indeksować wartości typu " + tn(a) + " przy zapisie"); put(a, normKey(k), v); return v; }
+function wrappend(p) { const n = new ZArr(); apush(p, n); return n; }
+function wrelem(p, k) {
+  const nk = normKey(k); const i = p.map.get(mk(nk));
+  if (i === undefined) { const n = new ZArr(); put(p, nk, n); return n; }
+  const cur = p.vals[i]; const w = wr(cur); if (w !== cur) p.vals[i] = w; return w;
+}
+function keyText(k) { return typeof k === "string" ? dumpStr(k) : String(k); }
+function index(a, k, quiet) {
+  if (a instanceof ZArr) {
+    const nk = normKey(k); const i = a.map.get(mk(nk));
+    if (i !== undefined) return a.vals[i];
+    if (quiet) return null; die("brak klucza " + keyText(nk));
+  }
+  if (typeof a === "string") {
+    if (!isInt(k)) die("indeks tekstu musi być liczbą całkowitą");
+    const b = toB(a), len = b.length; let i = Number(k); if (i < 0) i = len + i;
+    if (i < 0 || i >= len) { if (quiet) return null; die("indeks " + i + " poza zakresem tekstu (długość " + len + ")"); }
+    const c = b[i];
+    if ((c & 0xC0) === 0x80) { if (quiet) return null; die("indeks " + i + " wskazuje środek znaku UTF-8"); }
+    let n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; if (i + n > len) n = len - i;
+    return fromB(b.subarray(i, i + n));
+  }
+  if (a === null) { if (quiet) return null; die("indeksowanie wartości null"); }
+  die("typ " + tn(a) + " nie obsługuje indeksowania");
+}
+const indexFn = (a, k) => index(a, k, false);
+const indexOpt = (a, k) => index(a, k, true);
+function foreachArr(v) { if (!(v instanceof ZArr)) die("foreach wymaga tablicy, jest " + tn(v)); return v; }
+
+// ───── porównania i operatory ─────
+function ident(a, b) {
+  if (a instanceof F) return b instanceof F && a.v === b.v;
+  if (a === b) return true;
+  if (a instanceof ZArr && b instanceof ZArr) {
+    if (a.keys.length !== b.keys.length) return false;
+    for (let i = 0; i < a.keys.length; i++) if (a.keys[i] !== b.keys[i] || !ident(a.vals[i], b.vals[i])) return false;
+    return true;
+  }
+  return false;
+}
+function eq(a, b) { if (isNum(a) && isNum(b) && (a instanceof F) !== (b instanceof F)) return asF(a) === asF(b); return ident(a, b); }
+function cmpStr(a, b) {
+  if (a === b) return 0;
+  if (!NONASCII.test(a) && !NONASCII.test(b)) return a < b ? -1 : 1;
+  const c = Buffer.compare(toB(a), toB(b)); return c < 0 ? -1 : c > 0 ? 1 : 0;
+}
+function cmp(a, b) {
+  if (isInt(a) && isInt(b)) return a < b ? -1 : a > b ? 1 : 0;
+  if (isNum(a) && isNum(b)) { const x = asF(a), y = asF(b); return x < y ? -1 : x > y ? 1 : 0; }
+  if (typeof a === "string" && typeof b === "string") return cmpStr(a, b);
+  if (typeof a === "boolean" && typeof b === "boolean") return a === b ? 0 : (a ? 1 : -1);
+  die("nie można porównać " + tn(a) + " z " + tn(b));
+}
+const badOp = (op, a, b) => die("operacja " + op + " niedostępna dla " + tn(a) + " i " + tn(b));
+function add(a, b) {
+  if (typeof a === "number" && typeof b === "number") { const r = a + b; if (Number.isSafeInteger(r)) return r; return chkI(BigInt(a) + BigInt(b)); }
+  if (isInt(a) && isInt(b)) return chkI(BigInt(a) + BigInt(b));
+  if (isNum(a) && isNum(b)) return new F(asF(a) + asF(b));
+  if (a instanceof ZArr && b instanceof ZArr) {
+    const r = arrCopy(a);
+    for (let i = 0; i < b.keys.length; i++) if (!r.map.has(mk(b.keys[i]))) { if (b.vals[i] instanceof ZArr) b.vals[i].rc++; put(r, b.keys[i], b.vals[i]); }
+    return r;
+  }
+  badOp("Add", a, b);
+}
+function sub(a, b) {
+  if (typeof a === "number" && typeof b === "number") { const r = a - b; if (Number.isSafeInteger(r)) return r; return chkI(BigInt(a) - BigInt(b)); }
+  if (isInt(a) && isInt(b)) return chkI(BigInt(a) - BigInt(b));
+  if (isNum(a) && isNum(b)) return new F(asF(a) - asF(b));
+  badOp("Sub", a, b);
+}
+function mul(a, b) {
+  if (typeof a === "number" && typeof b === "number") { const r = a * b; if (Number.isSafeInteger(r)) return r; return chkI(BigInt(a) * BigInt(b)); }
+  if (isInt(a) && isInt(b)) return chkI(BigInt(a) * BigInt(b));
+  if (isNum(a) && isNum(b)) return new F(asF(a) * asF(b));
+  badOp("Mul", a, b);
+}
+function div(a, b) {
+  if (!(isNum(a) && isNum(b))) badOp("Div", a, b);
+  if (asF(b) === 0) die("dzielenie przez zero");
+  if (isInt(a) && isInt(b)) {
+    if (typeof a === "number" && typeof b === "number") { if (a % b === 0) return a / b; }
+    else { const x = BigInt(a), y = BigInt(b); if (x % y === 0n) return chkI(x / y); }
+  }
+  return new F(asF(a) / asF(b));
+}
+function mod(a, b) {
+  if (isInt(a) && isInt(b)) {
+    if (b === 0 || b === 0n) die("modulo przez zero");
+    if (b === -1 || b === -1n) return 0;
+    if (typeof a === "number" && typeof b === "number") return a % b === 0 ? 0 : a % b;
+    return normI(BigInt(a) % BigInt(b));
+  }
+  badOp("Mod", a, b);
+}
+const small = v => typeof v === "number" && v >= -2147483648 && v <= 2147483647;
+function bitand(a, b) { if (isInt(a) && isInt(b)) return small(a) && small(b) ? (a & b) : normI(BigInt.asIntN(64, BigInt(a) & BigInt(b))); badOp("BitAnd", a, b); }
+function bitor(a, b) { if (isInt(a) && isInt(b)) return small(a) && small(b) ? (a | b) : normI(BigInt.asIntN(64, BigInt(a) | BigInt(b))); badOp("BitOr", a, b); }
+function bitxor(a, b) { if (isInt(a) && isInt(b)) return small(a) && small(b) ? (a ^ b) : normI(BigInt.asIntN(64, BigInt(a) ^ BigInt(b))); badOp("BitXor", a, b); }
+function shl(a, b) { if (isInt(a) && isInt(b)) return normI(BigInt.asIntN(64, BigInt(a) << (BigInt(b) & 63n))); badOp("Shl", a, b); }
+function shr(a, b) { if (isInt(a) && isInt(b)) return normI(BigInt(a) >> (BigInt(b) & 63n)); badOp("Shr", a, b); }
+function bitnot(a) { if (isInt(a)) return typeof a === "number" ? -a - 1 : normI(-a - 1n); die("operator jednoargumentowy BitNot niedostępny dla " + tn(a)); }
+function pow(a, b) {
+  if (isInt(a) && isInt(b) && b >= 0) {
+    let r = 1n, base = BigInt(a), e = BigInt(b), ovf = false;
+    while (e > 0n) {
+      if (e & 1n) { r *= base; if (r < MIN64 || r > MAX64) { ovf = true; break; } }
+      e >>= 1n; if (e > 0n) { base *= base; if (base < MIN64 || base > MAX64) { ovf = true; break; } }
+    }
+    if (!ovf) return normI(r);
+    return new F(Math.pow(Number(a), Number(b)));
+  }
+  if (isNum(a) && isNum(b)) return new F(Math.pow(asF(a), asF(b)));
+  badOp("Pow", a, b);
+}
+const concat = (a, b) => text(a) + text(b);
+function neg(a) {
+  if (isInt(a)) { if (typeof a === "number") return a === 0 ? 0 : -a; return chkI(-a); }
+  if (a instanceof F) return new F(-a.v);
+  die("operator jednoargumentowy Neg niedostępny dla " + tn(a));
+}
+function chk(v, type, what) {
+  let ok = false;
+  if (type === "int") ok = isInt(v);
+  else if (type === "float") { ok = v instanceof F; if (!ok && isInt(v)) return new F(Number(v)); }
+  else if (type === "string") ok = typeof v === "string"; else if (type === "bool") ok = typeof v === "boolean";
+  else if (type === "array") ok = v instanceof ZArr; else if (v instanceof ZObj || v instanceof ZExc) ok = true;
+  if (ok) return v;
+  die(what + ": oczekiwano " + type + ", otrzymano " + tn(v));
+}
+
+// ───── wbudowane ─────
+const needS = (v, f, n) => { if (typeof v !== "string") die(f + ": argument #" + n + " powinien być tekstem, jest " + tn(v)); return v; };
+const needI = (v, f, n) => { if (!isInt(v)) die(f + ": argument #" + n + " powinien być liczbą całkowitą, jest " + tn(v)); return v; };
+const needF = (v, f, n) => { if (!isNum(v)) die(f + ": argument #" + n + " powinien być liczbą, jest " + tn(v)); return asF(v); };
+const needA = (v, f, n) => { if (!(v instanceof ZArr)) die(f + ": argument #" + n + " powinien być tablicą, jest " + tn(v)); return v; };
+const WS = /^[ \\t-\\r]+|[ \\t-\\r]+$/g;
+function toInt(v) {
+  if (isInt(v)) return v;
+  if (v instanceof F) { const f = v.v; return Number.isNaN(f) ? 0 : f >= 9.2233720368547758e18 ? normI(MAX64) : f <= -9.2233720368547758e18 ? normI(MIN64) : normI(BigInt(Math.trunc(f))); }
+  if (typeof v === "boolean") return v ? 1 : 0; if (v === null) return 0;
+  if (typeof v === "string") {
+    const t = v.replace(WS, "");
+    if (/^[+-]?[0-9]+$/.test(t)) { const b = BigInt(t); if (b >= MIN64 && b <= MAX64) return normI(b); }
+    if (t !== "" && /^[+-]?(\\d+\\.?\\d*([eE][+-]?\\d+)?|\\.\\d+([eE][+-]?\\d+)?)$/.test(t)) { const f = parseFloat(t); return Number.isNaN(f) ? 0 : normI(BigInt(Math.trunc(f))); }
+    return 0;
+  }
+  die("intval: nie można przekonwertować " + tn(v));
+}
+function toFloat(v) {
+  if (isInt(v)) return new F(Number(v)); if (v instanceof F) return v;
+  if (typeof v === "string") { const t = v.replace(WS, ""); return new F(t !== "" && /^[+-]?(\\d+\\.?\\d*([eE][+-]?\\d+)?|\\.\\d+([eE][+-]?\\d+)?|inf(inity)?|nan)$/i.test(t) ? parseFloat(t) : 0); }
+  return new F(0);
+}
+function sliceBytes(s, st, n) { return fromB(toB(s).subarray(st, st + n)); }
+function pad(a, n, p, left, f) {
+  const s = needS(a, f, 1); let w = Number(needI(n, f, 2)); if (w < 0) w = 0;
+  let pc = " "; if (typeof p === "string" && p.length > 0) pc = Array.from(p)[0];
+  const l = Array.from(s).length; if (l >= w) return a;
+  const padding = pc.repeat(w - l); return left ? padding + s : s + padding;
+}
+function u8chars(s) { return Array.from(s); }
+const B = {
+  count(v) { if (v instanceof ZArr) return v.keys.length; if (typeof v === "string") return bl(v); die("count: niedostępne dla " + tn(v)); },
+  strlen(v) { return bl(needS(v, "strlen", 1)); },
+  typeof(v) { if (v instanceof ZObj) return v.cls; if (v instanceof ZExc) return v.kind ? "Error" : "Exception"; return tn(v); },
+  is_int: isInt, is_float: v => v instanceof F, is_string: v => typeof v === "string", is_bool: v => typeof v === "boolean",
+  is_array: v => v instanceof ZArr, is_null: v => v === null,
+  strval(v) { return text(v); }, boolval(v) { return truthy(v); }, intval: toInt, floatval: toFloat,
+  ord(v) { const s = needS(v, "ord", 1); if (!s.length) die("ord: pusty tekst"); return toB(s)[0]; },
+  chr(v) { const n = Number(needI(v, "chr", 1)); return (n >= 0 && n < 0x110000 && !(n >= 0xD800 && n < 0xE000)) ? String.fromCodePoint(n) : ""; },
+  trim(v) { return needS(v, "trim", 1).replace(WS, ""); },
+  contains(a, b) { return needS(a, "contains", 1).includes(needS(b, "contains", 2)); },
+  starts_with(a, b) { return needS(a, "starts_with", 1).startsWith(needS(b, "starts_with", 2)); },
+  ends_with(a, b) { return needS(a, "ends_with", 1).endsWith(needS(b, "ends_with", 2)); },
+  index_of(a, b) {
+    const x = needS(a, "index_of", 1), y = needS(b, "index_of", 2); const i = x.indexOf(y);
+    return i < 0 ? -1 : (NONASCII.test(x) ? Buffer.byteLength(x.slice(0, i), "utf8") : i);
+  },
+  repeat(a, b) { const x = needS(a, "repeat", 1); let n = Number(needI(b, "repeat", 2)); if (n < 0) n = 0; return x.repeat(n); },
+  substr(s, a, l) {
+    const x = needS(s, "substr", 1); const len = bl(x); let st = Number(needI(a, "substr", 2));
+    if (st < 0) { st = len + st; if (st < 0) st = 0; } if (st > len) st = len;
+    let n; if (l !== undefined && isInt(l)) { n = Number(l) >= 0 ? Number(l) : len - st + Number(l); if (n < 0) n = 0; } else n = len - st;
+    if (st + n > len) n = len - st;
+    return NONASCII.test(x) ? sliceBytes(x, st, n) : x.substr(st, n);
+  },
+  join(a, sep) { const x = needA(a, "join", 1); return x.vals.map(v => text(v)).join(typeof sep === "string" ? sep : ""); },
+  in_array(n, arr) { const x = needA(arr, "in_array", 2); for (const v of x.vals) if (ident(v, n)) return true; return false; },
+  range(a, b) {
+    const x = needI(a, "range", 1), y = needI(b, "range", 2); const r = new ZArr();
+    if (x <= y) for (let i = x; ; i = add(i, 1)) { apush(r, i); if (i === y) break; } else for (let i = x; ; i = sub(i, 1)) { apush(r, i); if (i === y) break; }
+    return r;
+  },
+  keys(a) { const x = needA(a, "keys", 1); const r = new ZArr(); for (const k of x.keys) apush(r, k); return r; },
+  values(a) { const x = needA(a, "values", 1); const r = new ZArr(); for (const v of x.vals) apush(r, dup(v)); return r; },
+  has_key(a, k) { return needA(a, "has_key", 1).map.has(mk(normKey(k))); },
+  upper(v) { return needS(v, "upper", 1).replace(/[a-z]/g, c => c.toUpperCase()); },
+  lower(v) { return needS(v, "lower", 1).replace(/[A-Z]/g, c => c.toLowerCase()); },
+  replace(a, f, t) { const s = needS(a, "replace", 1), x = needS(f, "replace", 2), y = needS(t, "replace", 3); return x === "" ? s : s.split(x).join(y); },
+  split(a, sep) {
+    const s = needS(a, "split", 1), x = needS(sep, "split", 2); const r = new ZArr();
+    if (x === "") { for (const c of u8chars(s)) apush(r, c); return r; }
+    for (const p of s.split(x)) apush(r, p); return r;
+  },
+  chars(a) { return B.split(a, ""); },
+  pad_left(a, n, p) { return pad(a, n, p, true, "pad_left"); }, pad_right(a, n, p) { return pad(a, n, p, false, "pad_right"); },
+  array_slice(a, s, l) {
+    const x = needA(a, "array_slice", 1); const len = x.keys.length; let st = Number(needI(s, "array_slice", 2));
+    if (st < 0) { st = len + st; if (st < 0) st = 0; } if (st > len) st = len;
+    let n = (l !== undefined && isInt(l)) ? Number(l) : len; if (n < 0) n = 0; let end = st + n; if (end > len) end = len;
+    const r = new ZArr(); for (let i = st; i < end; i++) apush(r, dup(x.vals[i])); return r;
+  },
+  reverse(a) {
+    if (typeof a === "string") return u8chars(a).reverse().join("");
+    if (!(a instanceof ZArr)) die("reverse: niedostępne dla " + tn(a));
+    const r = new ZArr(); for (let i = a.vals.length - 1; i >= 0; i--) apush(r, dup(a.vals[i])); return r;
+  },
+  sort(a) {
+    const x = needA(a, "sort", 1); const idx = x.vals.map((v, i) => [v, i]);
+    // sortowanie stabilne scalaniem; błąd porównania propaguje się jako wyjątek
+    const ms = arr => { if (arr.length < 2) return arr; const m = arr.length >> 1, l = ms(arr.slice(0, m)), r = ms(arr.slice(m)); const o = []; let i = 0, j = 0; while (i < l.length && j < r.length) o.push(cmp(r[j][0], l[i][0]) < 0 ? r[j++] : l[i++]); while (i < l.length) o.push(l[i++]); while (j < r.length) o.push(r[j++]); return o; };
+    const r = new ZArr(); for (const [v] of ms(idx)) apush(r, dup(v)); return r;
+  },
+  push(a, v) { needA(a, "push", 1); const r = wr(dup(a)); apush(r, v); return r; },
+  dump(v) { out(text(v, true) + "\\n"); return null; },
+  is_digit: v => { const s = needS(v, "is_digit", 1); return s.length > 0 && /^[0-9]/.test(s); },
+  is_alpha: v => { const s = needS(v, "is_alpha", 1); return s.length > 0 && /^[A-Za-z_\\u0080-\\uffff]/.test(s); },
+  is_alnum: v => { const s = needS(v, "is_alnum", 1); return s.length > 0 && /^[A-Za-z0-9_\\u0080-\\uffff]/.test(s); },
+  is_space: v => { const s = needS(v, "is_space", 1); return s.length > 0 && /^[ \\t-\\r]/.test(s); },
+  is_hex_digit: v => { const s = needS(v, "is_hex_digit", 1); return s.length > 0 && /^[0-9A-Fa-f]/.test(s); },
+  to_hex(v) { const n = needI(v, "to_hex", 1); return (BigInt.asUintN(64, BigInt(n))).toString(16); },
+  read_line() {
+    flush(); const buf = Buffer.alloc(1); const bytes = []; let any = false;
+    for (;;) {
+      let n = 0; try { n = fs.readSync(0, buf, 0, 1, null); } catch (e) { if (e.code === "EAGAIN") continue; if (e.code === "EOF") n = 0; else throw e; }
+      if (n === 0) break; any = true; if (buf[0] === 10) break; bytes.push(buf[0]);
+    }
+    if (!any) return null; while (bytes.length && bytes[bytes.length - 1] === 13) bytes.pop();
+    return fromB(Buffer.from(bytes));
+  },
+  // klasy / domknięcia
+  zs_obj_new(cls) { return new ZObj(cls); },
+  zs_obj_class(o) { return o instanceof ZObj ? o.cls : null; },
+  zs_obj_get(o, name) {
+    if (!(o instanceof ZObj)) { if (o === null) die("dostęp do właściwości `" + name + "` wartości null"); die("dostęp do właściwości `" + name + "` typu " + tn(o)); }
+    const i = o.f.map.get(mk(name)); if (i === undefined) die("obiekt klasy " + o.cls + " nie ma właściwości " + name);
+    return dup(o.f.vals[i]);
+  },
+  zs_obj_take(o, name) { const v = B.zs_obj_get(o, name); const i = o.f.map.get(mk(name)); if (v instanceof ZArr) v.rc--; o.f.vals[i] = null; return v; },
+  zs_obj_set(o, name, v) { if (!(o instanceof ZObj)) die("zapis właściwości `" + name + "` na wartości typu " + tn(o)); put(o.f, name, dup(v)); return v; },
+  zs_obj_put(o, name, v) { put(o.f, name, v); return v; },
+  zs_no_method(o, name) { if (o instanceof ZObj) die("klasa " + o.cls + " nie ma metody " + name); die("wywołanie metody `" + name + "` na wartości typu " + tn(o)); },
+  zs_no_class(name) { die("nieznana klasa " + name); },
+  zs_mkfn(id, cap) { return new ZFn(id, cap); },
+  zs_fn_id(f) { if (f instanceof ZFn) return f.id; if (typeof f === "string") return f; return null; },
+  zs_fn_cap(f) { return f instanceof ZFn ? f.cap : null; },
+  is_callable(f) { return f instanceof ZFn; },
+  zs_sget(name) { return statics.has(name) ? dup(statics.get(name)) : null; },
+  zs_sset(name, v) { statics.set(name, dup(v)); return v; },
+};
+const statics = new Map();
+
+// ───── moduły ─────
+function ioDie(p, e) { die(p + ": " + (e.code === "ENOENT" ? "No such file or directory" : e.code === "EACCES" ? "Permission denied" : e.code === "EISDIR" ? "Is a directory" : e.code === "EEXIST" ? "File exists" : e.code === "ENOTDIR" ? "Not a directory" : e.code === "ENOTEMPTY" ? "Directory not empty" : e.message)); }
+function isFileP(p) { try { return fs.statSync(p).isFile(); } catch (e) { return false; } }
+function dirnameZ(s) {
+  let i = s.length; while (i > 1 && s[i - 1] === "/") i--; while (i > 0 && s[i - 1] !== "/") i--; while (i > 1 && s[i - 1] === "/") i--;
+  if (i === 0) return "."; if (i === 1 && s[0] === "/") return "/"; return s.slice(0, i);
+}
+function withExt(base) { for (const e of [".zsharp", ".zs"]) if (isFileP(base + e)) return base + e; return null; }
+function manifestMember(toml, name) {
+  let t; try { t = fs.readFileSync(toml, "utf8"); } catch (e) { return null; }
+  for (const ln of t.split("\\n")) { const m = ln.match(/^[ \\t]*([A-Za-z0-9_]+)[ \\t]*=[ \\t]*"([^"]*)"/); if (m && m[1] === name) return m[2]; }
+  return null;
+}
+function resolveImport(segs, dir) {
+  if (!(segs instanceof ZArr)) die("System.resolveImport: argument 1 musi być tablicą");
+  needS(dir, "System.resolveImport", 2); const names = segs.vals.map(v => text(v)); if (!names.length) return null;
+  if (names[0] === "Workspace" && names.length >= 2) {
+    let cur = dir;
+    for (let up = 0; up < 40; up++) {
+      for (const sub of ["", "/Z-Sharp"]) {
+        const mem = manifestMember(cur + sub + "/Z#.toml", names[1]);
+        if (mem !== null) {
+          let base = cur + sub + "/" + mem;
+          if (isFileP(base)) {
+            for (let k = 2; k < names.length; k++) { base = withExt(nodePath.dirname(base) + "/" + names[k]); if (base === null) return null; }
+            return base;
+          }
+        }
+      }
+      const sl = cur.lastIndexOf("/");
+      if (sl <= 0) { if (cur !== "/" && cur !== ".") cur = "."; else break; if (up > 0 && cur === ".") break; } else cur = cur.slice(0, sl);
+      if (cur === "." && up > 0) cur = process.cwd();
+    }
+    return null;
+  }
+  if (names[0] === "Std" && names.length === 2) {
+    const lo = names[1].toLowerCase();
+    for (const p of [process.env.ZS_STD && process.env.ZS_STD + "/" + lo + ".zsharp", process.env.ZS_HOME && process.env.ZS_HOME + "/stdlib/" + lo + ".zsharp"]) if (p && isFileP(p)) return p;
+    return null;
+  }
+  const dirs = [dir, process.cwd()]; if (process.env.ZS_PATH) for (const t of process.env.ZS_PATH.split(":")) if (t) dirs.push(t);
+  for (const d of dirs) { const r = withExt(d + "/" + names.join("/")); if (r) return r; }
+  return null;
+}
+function spawn(cmd, args, inherit) {
+  needS(cmd, "Process", 1); const av = needA(args, "Process", 2).vals.map(v => text(v));
+  flush();
+  const r = cp.spawnSync(cmd, av, inherit ? { stdio: "inherit" } : { maxBuffer: 1 << 30 });
+  if (r.error) { const msg = cmd + ": " + (r.error.code === "ENOENT" ? "No such file or directory" : r.error.message) + "\\n"; return { status: 127, stdout: Buffer.alloc(0), stderr: Buffer.from(msg) }; }
+  return { status: r.status === null ? -1 : r.status, stdout: r.stdout || Buffer.alloc(0), stderr: r.stderr || Buffer.alloc(0) };
+}
+function assoc(pairs) { const a = new ZArr(); for (const [k, v] of pairs) put(a, k, v); return a; }
+const t0 = process.hrtime.bigint();
+function noSocket(n) { return () => die("Socket." + n + ": niedostępne w celu js (użyj celu c / zsc)"); }
+const M = {
+  Math: {
+    sqrt: v => new F(Math.sqrt(needF(v, "Math.sqrt", 1))),
+    floor: v => normI(BigInt(Math.floor(needF(v, "Math.floor", 1)))), ceil: v => normI(BigInt(Math.ceil(needF(v, "Math.ceil", 1)))),
+    round: v => { const x = needF(v, "Math.round", 1); return normI(BigInt(x < 0 ? -Math.round(-x) : Math.round(x))); },
+    abs: v => { if (isInt(v)) return typeof v === "number" ? Math.abs(v) : chkI(v < 0n ? -v : v); if (v instanceof F) return new F(Math.abs(v.v)); die("Math.abs: " + tn(v)); },
+    pow: (a, b) => pow(a, b), min: (a, b) => cmp(a, b) <= 0 ? a : b, max: (a, b) => cmp(a, b) <= 0 ? b : a,
+  },
+  System: {
+    args: () => { const r = new ZArr(); for (const a of sysArgs) apush(r, a); return r; },
+    env: k => { const e = process.env[needS(k, "System.env", 1)]; return e === undefined ? null : e; },
+    os: () => process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : process.platform,
+    architecture: () => process.arch === "x64" ? "x86_64" : process.arch === "arm64" ? "aarch64" : "unknown",
+    time: () => new F(Date.now() / 1000), cpuCount: () => Math.max(1, require("os").cpus().length),
+    version: () => "0.0.1", dirname: p => dirnameZ(needS(p, "System.dirname", 1)), resolveImport,
+    setEnv: (k, v) => { process.env[needS(k, "System.setEnv", 1)] = text(v); return null; },
+    unsetEnv: k => { delete process.env[needS(k, "System.unsetEnv", 1)]; return null; },
+    environ: () => assoc(Object.keys(process.env).sort().map(k => [k, process.env[k]])),
+    cwd: () => process.cwd(), chdir: p => { try { process.chdir(needS(p, "System.chdir", 1)); } catch (e) { ioDie(p, e); } return null; },
+    pid: () => process.pid, hostname: () => require("os").hostname(),
+    bytes: s => { const r = new ZArr(); for (const b of toB(needS(s, "System.bytes", 1))) apush(r, b); return r; },
+    fromBytes: a => fromB(Buffer.from(needA(a, "System.fromBytes", 1).vals.map(v => Number(v) & 255))),
+    nowNanos: () => normI(BigInt(Date.now()) * 1000000n), monotonic: () => normI(process.hrtime.bigint() - t0 + 1000000000n),
+    sleep: ms => { flush(); const m = Number(needI(ms, "System.sleep", 1)); if (m > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, m); return null; },
+    localOffset: t => -new Date(Number(needI(t, "System.localOffset", 1)) * 1000).getTimezoneOffset() * 60,
+    gc: () => null, gcStats: () => new ZArr(),
+  },
+  File: {
+    read: p => { try { return fromB(fs.readFileSync(needS(p, "File.read", 1))); } catch (e) { ioDie(p, e); } },
+    write: (p, d) => { needS(p, "File.write", 1); try { fs.writeFileSync(p, text(d)); } catch (e) { ioDie(p, e); } return null; },
+    append: (p, d) => { needS(p, "File.append", 1); try { fs.appendFileSync(p, text(d)); } catch (e) { ioDie(p, e); } return null; },
+    exists: p => isFileP(needS(p, "File.exists", 1)),
+    delete: p => { try { fs.unlinkSync(needS(p, "File.delete", 1)); } catch (e) { ioDie(p, e); } return null; },
+    stat: p => { let st; try { st = fs.lstatSync(needS(p, "File.stat", 1)); } catch (e) { return null; } return assoc([["kind", st.isSymbolicLink() ? "link" : st.isDirectory() ? "dir" : st.isFile() ? "file" : "other"], ["size", st.size], ["mtime", Math.floor(st.mtimeMs / 1000)], ["mode", st.mode & 0o7777]]); },
+    rename: (a, b) => { try { fs.renameSync(needS(a, "File.rename", 1), needS(b, "File.rename", 2)); } catch (e) { ioDie(a, e); } return null; },
+    realpath: p => { try { return fs.realpathSync(needS(p, "File.realpath", 1)); } catch (e) { ioDie(p, e); } },
+    chmod: (p, m) => { try { fs.chmodSync(needS(p, "File.chmod", 1), Number(needI(m, "File.chmod", 2))); } catch (e) { ioDie(p, e); } return null; },
+    symlink: (t, l) => { try { fs.symlinkSync(needS(t, "File.symlink", 1), needS(l, "File.symlink", 2)); } catch (e) { ioDie(l, e); } return null; },
+    readlink: p => { try { return fs.readlinkSync(needS(p, "File.readlink", 1)); } catch (e) { ioDie(p, e); } },
+  },
+  Directory: {
+    create: p => { try { fs.mkdirSync(needS(p, "Directory.create", 1), { recursive: true }); } catch (e) { ioDie(p, e); } return null; },
+    exists: p => { try { return fs.statSync(needS(p, "Directory.exists", 1)).isDirectory(); } catch (e) { return false; } },
+    list: p => { let n; try { n = fs.readdirSync(needS(p, "Directory.list", 1)); } catch (e) { ioDie(p, e); } n.sort((a, b) => cmpStr(a, b)); const r = new ZArr(); for (const x of n) apush(r, x); return r; },
+    remove: p => { try { fs.rmdirSync(needS(p, "Directory.remove", 1)); } catch (e) { ioDie(p, e); } return null; },
+  },
+  Process: {
+    run: (c, a) => { const r = spawn(c, a, false); return assoc([["status", r.status], ["stdout", fromB(r.stdout)], ["stderr", fromB(r.stderr)]]); },
+    exec: (c, a) => spawn(c, a, true).status,
+  },
+  Socket: Object.fromEntries(["tcpConnect", "tcpListen", "accept", "read", "write", "close", "setTimeout", "udpBind", "sendTo", "recvFrom", "resolve", "localAddr", "peerAddr"].map(n => [n, noSocket(n)])),
+};
+let sysArgs = [process.argv[1] || "zs"];
+function setArgs(a) { sysArgs = a; }
+
+// ───── wejście/wyjście programu ─────
+class Exit { constructor(c) { this.__exit = true; this.code = c; } }
+function echo(...a) { out(a.map(x => text(x)).join(" ") + "\\n"); return null; }
+function necho(...a) { out(a.map(x => text(x)).join("")); return null; }
+function eecho(...a) { err(a.map(x => text(x)).join(" ") + "\\n"); return null; }
+function exit(c) { throw new Exit(c === undefined || !isInt(c) ? 0 : Number(c)); }
+function run(top, main, callsMain) {
+  sysArgs = [process.argv[1] || "zs"].concat(process.argv.slice(2));
+  let rc = 0;
+  try {
+    top();
+    if (main && !callsMain) { const r = main(); if (isInt(r)) rc = Number(r); }
+  } catch (e) {
+    if (e instanceof Exit) rc = e.code;
+    else if (e instanceof ZExc || e instanceof ZObj) {
+      flush();
+      if (e instanceof ZObj) { const l = e.f.get("line"); err("Nieobsłużony wyjątek " + e.cls + ": " + text(e.f.get("message")) + " (linia " + (isInt(l) ? l : 0) + ")\\n"); }
+      else err("Nieobsłużony wyjątek " + (e.kind ? "Error" : "Exception") + ": " + text(e.msg) + " (linia " + e.line + ")\\n");
+      rc = 1;
+    } else if (e instanceof RangeError) { flush(); err("Nieobsłużony wyjątek Error: przepełnienie stosu (linia " + curLine + ")\\n"); rc = 1; }
+    else throw e;
+  }
+  flush();
+  process.exitCode = rc;
+}
+
+module.exports = {
+  F, ZExc, ZObj, ZFn, ZArr, B, M, setLine, raise, throwV, toExc, excIs, getMessage, truthy, dup, wr, wrappend, wrelem, apush, aset,
+  arrNew, index: indexFn, indexOpt, foreachArr, eq, ident, cmp, add, sub, mul, div, mod, pow, concat, neg, bitand, bitor, bitxor, shl, shr, bitnot, chk,
+  echo, necho, eecho, exit, dump: v => B.dump(v), run, setArgs, text, die,
+};
+'; }
+    if ($name === "zs_runtime.php") { return '<?php
+// Runtime Z# dla celu php (PHP >= 8.1, bez rozszerzeń). Semantyka zgodna z runtime/native/zs_rt.c:
+//  int = int64 (przepełnienie = błąd), float = float, napisy = bajty, tablice uporządkowane z kopiowaniem przy zapisie (natywne w PHP),
+//  wyjątki ZExc / ZObj niesione przez ZEx.
+error_reporting(E_ALL & ~E_DEPRECATED);
+set_error_handler(function ($no, $str) { $GLOBALS[\'z_lasterr\'] = $str; if (!(error_reporting() & $no)) return true; if ($no & (E_WARNING | E_NOTICE | E_USER_WARNING)) { z_die("błąd wewnętrzny PHP: " . $str); } return true; });
+
+final class ZExc { public $kind; public $msg; public $line = 0; function __construct($k, $m) { $this->kind = $k; $this->msg = $m; } }
+final class ZObj { public $cls; public $f = []; function __construct($c) { $this->cls = $c; } }
+final class ZFn { public $id; public $cap; function __construct($i, $c) { $this->id = $i; $this->cap = $c; } }
+final class ZEx extends Exception { public $val; function __construct($v) { parent::__construct("zs"); $this->val = $v; } }
+final class Z { static $l = 0; }
+
+function z_raise($e) {
+    if ($e instanceof ZExc) { if ($e->line === 0) $e->line = Z::$l; }
+    elseif ($e instanceof ZObj) { if (!isset($e->f[\'line\']) || !is_int($e->f[\'line\']) || $e->f[\'line\'] === 0) $e->f[\'line\'] = Z::$l; }
+    throw new ZEx($e);
+}
+function z_die($m) { $e = new ZExc(1, $m); $e->line = Z::$l; throw new ZEx($e); }
+function z_throwv($x) { if (!($x instanceof ZExc) && !($x instanceof ZObj)) z_die("throw wymaga obiektu typu Throwable"); z_raise($x); }
+function z_excis($x, $kind) { return $x instanceof ZExc && ($kind === 0 || $x->kind === $kind); }
+function z_getmessage($x) { if (!($x instanceof ZExc)) z_die("wywołanie metody `getMessage` na wartości typu " . z_tn($x)); return $x->msg; }
+function z_last(...$a) { return $a[count($a) - 1]; }
+
+function z_tn($v) {
+    if ($v === null) return "null"; if (is_bool($v)) return "bool"; if (is_int($v)) return "int"; if (is_float($v)) return "float";
+    if (is_string($v)) return "string"; if (is_array($v)) return "array"; if ($v instanceof ZObj) return $v->cls;
+    if ($v instanceof ZFn) return "function"; return "object";
+}
+function z_isnum($v) { return is_int($v) || is_float($v); }
+
+// ───── tekst ─────
+function z_fmtfloat($f) {
+    if (is_nan($f)) return "NaN"; if (is_infinite($f)) return $f > 0 ? "Infinity" : "-Infinity";
+    if ($f == floor($f) && abs($f) < 1e15) return sprintf("%.1f", $f);
+    for ($p = 0; $p < 17; $p++) { $e = sprintf("%.{$p}e", $f); if ((float)$e === $f) break; }
+    $e = sprintf("%.{$p}e", $f);
+    $neg = $e[0] === \'-\'; if ($neg) $e = substr($e, 1);
+    $pos = strpos($e, \'e\'); $mant = substr($e, 0, $pos); $ex = (int)substr($e, $pos + 1);
+    $digits = str_replace(\'.\', \'\', $mant); $nd = strlen($digits); $point = $ex + 1;
+    if ($point <= 0) $r = "0." . str_repeat("0", -$point) . $digits;
+    elseif ($point >= $nd) $r = $digits . str_repeat("0", $point - $nd);
+    else $r = substr($digits, 0, $point) . "." . substr($digits, $point);
+    return ($neg ? "-" : "") . $r;
+}
+function z_dumpstr($s) {
+    $o = \'"\'; $n = strlen($s);
+    for ($i = 0; $i < $n; $i++) {
+        $c = ord($s[$i]);
+        if ($c === 34) $o .= \'\\\\"\'; elseif ($c === 92) $o .= \'\\\\\\\\\'; elseif ($c === 10) $o .= \'\\\\n\'; elseif ($c === 13) $o .= \'\\\\r\';
+        elseif ($c === 9) $o .= \'\\\\t\'; elseif ($c === 0) $o .= \'\\\\0\'; elseif ($c < 0x20 || $c === 0x7f) $o .= \'\\\\u{\' . dechex($c) . \'}\';
+        else $o .= $s[$i];
+    }
+    return $o . \'"\';
+}
+function z_text($v, $dump = false) {
+    if ($v === null) return "null"; if ($v === true) return "true"; if ($v === false) return "false";
+    if (is_int($v)) return (string)$v; if (is_float($v)) return z_fmtfloat($v);
+    if (is_string($v)) return $dump ? z_dumpstr($v) : $v;
+    if (is_array($v)) {
+        $seq = true; $i = 0; foreach ($v as $k => $_) { if ($k !== $i) { $seq = false; break; } $i++; }
+        $p = [];
+        foreach ($v as $k => $x) $p[] = ($seq ? "" : (is_string($k) ? z_dumpstr($k) : (string)$k) . " => ") . z_text($x, true);
+        return "[" . implode(", ", $p) . "]";
+    }
+    if ($v instanceof ZObj) return "<object " . $v->cls . ">";
+    if ($v instanceof ZFn) return "<function>";
+    if ($v instanceof ZExc) return $v->kind ? "<object Error>" : "<object Exception>";
+    return "<object>";
+}
+function z_truthy($v) {
+    if ($v === null || $v === false) return false; if ($v === true) return true;
+    if (is_int($v)) return $v !== 0; if (is_float($v)) return $v != 0.0;
+    if (is_string($v)) return !($v === "" || $v === "0"); if (is_array($v)) return count($v) > 0; return true;
+}
+
+// ───── UTF-8 ─────
+function z_u8len($c) { return $c < 0x80 ? 1 : ($c < 0xE0 ? 2 : ($c < 0xF0 ? 3 : 4)); }
+function z_lossy($s) {
+    $n = strlen($s); $o = ""; $i = 0;
+    while ($i < $n) {
+        $c = ord($s[$i]); $need = 0; $lo = 0x80; $hi = 0xBF;
+        if ($c < 0x80) { $o .= $s[$i]; $i++; continue; }
+        elseif ($c >= 0xC2 && $c <= 0xDF) $need = 1;
+        elseif ($c === 0xE0) { $need = 2; $lo = 0xA0; } elseif ($c >= 0xE1 && $c <= 0xEC) $need = 2; elseif ($c === 0xED) { $need = 2; $hi = 0x9F; } elseif ($c >= 0xEE && $c <= 0xEF) $need = 2;
+        elseif ($c === 0xF0) { $need = 3; $lo = 0x90; } elseif ($c >= 0xF1 && $c <= 0xF3) $need = 3; elseif ($c === 0xF4) { $need = 3; $hi = 0x8F; }
+        else { $o .= "\\xEF\\xBF\\xBD"; $i++; continue; }
+        $j = 1; $ok = true;
+        for (; $j <= $need; $j++) {
+            if ($i + $j >= $n) { $ok = false; break; }
+            $d = ord($s[$i + $j]); $l = $j === 1 ? $lo : 0x80; $h = $j === 1 ? $hi : 0xBF;
+            if ($d < $l || $d > $h) { $ok = false; break; }
+        }
+        if ($ok) { $o .= substr($s, $i, $need + 1); $i += $need + 1; } else { $o .= "\\xEF\\xBF\\xBD"; $i += $j; }
+    }
+    return $o;
+}
+
+// ───── tablice ─────
+function z_k($k) {
+    if (is_int($k)) return $k; if (is_bool($k)) return $k ? 1 : 0;
+    if (is_float($k)) { if (is_finite($k) && floor($k) == $k && abs($k) < 9.2e18) return (int)$k; z_die("niepoprawny klucz tablicy typu float"); }
+    if (is_string($k)) return $k; // PHP normalizuje napisy-liczby tak samo jak Z# (kanoniczne int64 -> int)
+    z_die("niepoprawny klucz tablicy typu " . z_tn($k));
+}
+function z_aset(&$a, $k, $v) {
+    if ($a === null) $a = []; elseif (!is_array($a)) z_die("nie można indeksować wartości typu " . z_tn($a) . " przy zapisie");
+    $a[z_k($k)] = $v; return $v;
+}
+function z_apush(&$a, $v) {
+    if ($a === null) $a = []; elseif (!is_array($a)) z_die("nie można indeksować wartości typu " . z_tn($a) . " przy zapisie");
+    $a[] = $v; return $v;
+}
+function z_keytext($k) { return is_string($k) ? z_dumpstr($k) : (string)$k; }
+function z_index($a, $k, $quiet = false) {
+    if (is_array($a)) {
+        $nk = z_k($k);
+        if (array_key_exists($nk, $a)) return $a[$nk];
+        if ($quiet) return null; z_die("brak klucza " . z_keytext($nk));
+    }
+    if (is_string($a)) {
+        if (!is_int($k)) z_die("indeks tekstu musi być liczbą całkowitą");
+        $len = strlen($a); $i = $k < 0 ? $len + $k : $k;
+        if ($i < 0 || $i >= $len) { if ($quiet) return null; z_die("indeks $i poza zakresem tekstu (długość $len)"); }
+        $c = ord($a[$i]);
+        if (($c & 0xC0) === 0x80) { if ($quiet) return null; z_die("indeks $i wskazuje środek znaku UTF-8"); }
+        $n = z_u8len($c); if ($i + $n > $len) $n = $len - $i;
+        return substr($a, $i, $n);
+    }
+    if ($a === null) { if ($quiet) return null; z_die("indeksowanie wartości null"); }
+    z_die("typ " . z_tn($a) . " nie obsługuje indeksowania");
+}
+function z_indexopt($a, $k) { return z_index($a, $k, true); }
+function z_foreach($v) { if (!is_array($v)) z_die("foreach wymaga tablicy, jest " . z_tn($v)); return $v; }
+
+// ───── porównania i operatory ─────
+function z_ident($a, $b) { return $a === $b; }
+function z_eq($a, $b) { if (z_isnum($a) && z_isnum($b) && is_int($a) !== is_int($b)) return (float)$a == (float)$b; return $a === $b; }
+function z_cmp($a, $b) {
+    if (is_int($a) && is_int($b)) return $a <=> $b;
+    if (z_isnum($a) && z_isnum($b)) { $x = (float)$a; $y = (float)$b; return $x < $y ? -1 : ($x > $y ? 1 : 0); }
+    if (is_string($a) && is_string($b)) { $c = strcmp($a, $b); return $c < 0 ? -1 : ($c > 0 ? 1 : 0); }
+    if (is_bool($a) && is_bool($b)) return (int)$a <=> (int)$b;
+    z_die("nie można porównać " . z_tn($a) . " z " . z_tn($b));
+}
+function z_badop($op, $a, $b) { z_die("operacja $op niedostępna dla " . z_tn($a) . " i " . z_tn($b)); }
+function z_add($a, $b) {
+    if (is_int($a) && is_int($b)) { $r = $a + $b; if (is_float($r)) z_die("przepełnienie liczby całkowitej"); return $r; }
+    if (z_isnum($a) && z_isnum($b)) return (float)$a + (float)$b;
+    if (is_array($a) && is_array($b)) return $a + $b;
+    z_badop("Add", $a, $b);
+}
+function z_sub($a, $b) {
+    if (is_int($a) && is_int($b)) { $r = $a - $b; if (is_float($r)) z_die("przepełnienie liczby całkowitej"); return $r; }
+    if (z_isnum($a) && z_isnum($b)) return (float)$a - (float)$b;
+    z_badop("Sub", $a, $b);
+}
+function z_mul($a, $b) {
+    if (is_int($a) && is_int($b)) { $r = $a * $b; if (is_float($r)) z_die("przepełnienie liczby całkowitej"); return $r; }
+    if (z_isnum($a) && z_isnum($b)) return (float)$a * (float)$b;
+    z_badop("Mul", $a, $b);
+}
+function z_div($a, $b) {
+    if (!(z_isnum($a) && z_isnum($b))) z_badop("Div", $a, $b);
+    if ((float)$b == 0.0) z_die("dzielenie przez zero");
+    if (is_int($a) && is_int($b)) {
+        if ($b === -1) { if ($a === PHP_INT_MIN) return (float)$a / -1.0; return -$a; }
+        if ($a % $b === 0) return intdiv($a, $b);
+    }
+    return (float)$a / (float)$b;
+}
+function z_mod($a, $b) {
+    if (is_int($a) && is_int($b)) { if ($b === 0) z_die("modulo przez zero"); if ($b === -1) return 0; return $a % $b; }
+    z_badop("Mod", $a, $b);
+}
+function z_bitand($a, $b) { if (is_int($a) && is_int($b)) return $a & $b; z_badop("BitAnd", $a, $b); }
+function z_bitor($a, $b) { if (is_int($a) && is_int($b)) return $a | $b; z_badop("BitOr", $a, $b); }
+function z_bitxor($a, $b) { if (is_int($a) && is_int($b)) return $a ^ $b; z_badop("BitXor", $a, $b); }
+function z_shl($a, $b) { if (is_int($a) && is_int($b)) return $a << ($b & 63); z_badop("Shl", $a, $b); }
+function z_shr($a, $b) { if (is_int($a) && is_int($b)) return $a >> ($b & 63); z_badop("Shr", $a, $b); }
+function z_bitnot($a) { if (is_int($a)) return ~$a; z_die("operator jednoargumentowy BitNot niedostępny dla " . z_tn($a)); }
+function z_pow($a, $b) {
+    if (is_int($a) && is_int($b) && $b >= 0) {
+        $r = 1; $base = $a; $e = $b; $ovf = false;
+        while ($e > 0) {
+            if ($e & 1) { $r = $r * $base; if (is_float($r)) { $ovf = true; break; } }
+            $e >>= 1; if ($e > 0) { $base = $base * $base; if (is_float($base)) { $ovf = true; break; } }
+        }
+        if (!$ovf) return $r;
+        return pow((float)$a, (float)$b);
+    }
+    if (z_isnum($a) && z_isnum($b)) return pow((float)$a, (float)$b);
+    z_badop("Pow", $a, $b);
+}
+function z_concat($a, $b) { return (is_string($a) ? $a : z_text($a)) . (is_string($b) ? $b : z_text($b)); }
+function z_neg($a) {
+    if (is_int($a)) { if ($a === PHP_INT_MIN) z_die("przepełnienie liczby całkowitej"); return -$a; }
+    if (is_float($a)) return -$a;
+    z_die("operator jednoargumentowy Neg niedostępny dla " . z_tn($a));
+}
+function z_chk($v, $type, $what) {
+    $ok = false;
+    if ($type === "int") $ok = is_int($v);
+    elseif ($type === "float") { $ok = is_float($v); if (!$ok && is_int($v)) return (float)$v; }
+    elseif ($type === "string") $ok = is_string($v); elseif ($type === "bool") $ok = is_bool($v); elseif ($type === "array") $ok = is_array($v);
+    elseif ($v instanceof ZObj || $v instanceof ZExc) $ok = true;
+    if ($ok) return $v;
+    z_die("$what: oczekiwano $type, otrzymano " . z_tn($v));
+}
+
+// ───── wbudowane ─────
+function z_ns($v, $f, $n) { if (!is_string($v)) z_die("$f: argument #$n powinien być tekstem, jest " . z_tn($v)); return $v; }
+function z_ni($v, $f, $n) { if (!is_int($v)) z_die("$f: argument #$n powinien być liczbą całkowitą, jest " . z_tn($v)); return $v; }
+function z_nf($v, $f, $n) { if (!z_isnum($v)) z_die("$f: argument #$n powinien być liczbą, jest " . z_tn($v)); return (float)$v; }
+function z_na($v, $f, $n) { if (!is_array($v)) z_die("$f: argument #$n powinien być tablicą, jest " . z_tn($v)); return $v; }
+const Z_WS = " \\t\\n\\v\\f\\r";
+function z_b_count($v) { if (is_array($v)) return count($v); if (is_string($v)) return strlen($v); z_die("count: niedostępne dla " . z_tn($v)); }
+function z_b_strlen($v) { return strlen(z_ns($v, "strlen", 1)); }
+function z_b_typeof($v) { if ($v instanceof ZObj) return $v->cls; if ($v instanceof ZExc) return $v->kind ? "Error" : "Exception"; return z_tn($v); }
+function z_b_is_int($v) { return is_int($v); } function z_b_is_float($v) { return is_float($v); } function z_b_is_string($v) { return is_string($v); }
+function z_b_is_bool($v) { return is_bool($v); } function z_b_is_array($v) { return is_array($v); } function z_b_is_null($v) { return $v === null; }
+function z_b_strval($v) { return z_text($v); } function z_b_boolval($v) { return z_truthy($v); }
+function z_b_intval($v) {
+    if (is_int($v)) return $v;
+    if (is_float($v)) return is_nan($v) ? 0 : ($v >= 9.2233720368547758e18 ? PHP_INT_MAX : ($v <= -9.2233720368547758e18 ? PHP_INT_MIN : (int)$v));
+    if (is_bool($v)) return $v ? 1 : 0; if ($v === null) return 0;
+    if (is_string($v)) {
+        $t = trim($v, Z_WS);
+        if (preg_match(\'/^[+-]?[0-9]+$/D\', $t)) {
+            $neg = $t[0] === \'-\'; $d = ltrim(ltrim($t, \'+-\'), \'0\'); if ($d === \'\') return 0;
+            $lim = $neg ? \'9223372036854775808\' : \'9223372036854775807\';
+            if (strlen($d) < 19 || (strlen($d) === 19 && strcmp($d, $lim) <= 0)) return $neg ? -(int)$d : (int)$d;
+            return $neg ? PHP_INT_MIN : PHP_INT_MAX;
+        }
+        if ($t !== "" && preg_match(\'/^[+-]?([0-9]+\\.?[0-9]*([eE][+-]?[0-9]+)?|\\.[0-9]+([eE][+-]?[0-9]+)?)$/D\', $t)) { $f = (float)$t; return is_nan($f) ? 0 : z_b_intval($f); }
+        return 0;
+    }
+    z_die("intval: nie można przekonwertować " . z_tn($v));
+}
+function z_b_floatval($v) {
+    if (is_int($v)) return (float)$v; if (is_float($v)) return $v;
+    if (is_string($v)) { $t = trim($v, Z_WS); return ($t !== "" && preg_match(\'/^[+-]?([0-9]+\\.?[0-9]*([eE][+-]?[0-9]+)?|\\.[0-9]+([eE][+-]?[0-9]+)?|inf(inity)?|nan)$/Di\', $t)) ? (float)$t : 0.0; }
+    return 0.0;
+}
+function z_b_ord($v) { $s = z_ns($v, "ord", 1); if ($s === "") z_die("ord: pusty tekst"); return ord($s[0]); }
+function z_b_chr($v) {
+    $n = z_ni($v, "chr", 1);
+    if ($n < 0 || $n >= 0x110000 || ($n >= 0xD800 && $n < 0xE000)) return "";
+    if ($n < 0x80) return chr($n); if ($n < 0x800) return chr(0xC0 | $n >> 6) . chr(0x80 | ($n & 63));
+    if ($n < 0x10000) return chr(0xE0 | $n >> 12) . chr(0x80 | (($n >> 6) & 63)) . chr(0x80 | ($n & 63));
+    return chr(0xF0 | $n >> 18) . chr(0x80 | (($n >> 12) & 63)) . chr(0x80 | (($n >> 6) & 63)) . chr(0x80 | ($n & 63));
+}
+function z_b_trim($v) { return trim(z_ns($v, "trim", 1), Z_WS); }
+function z_b_contains($a, $b) { return str_contains(z_ns($a, "contains", 1), z_ns($b, "contains", 2)); }
+function z_b_starts_with($a, $b) { return str_starts_with(z_ns($a, "starts_with", 1), z_ns($b, "starts_with", 2)); }
+function z_b_ends_with($a, $b) { return str_ends_with(z_ns($a, "ends_with", 1), z_ns($b, "ends_with", 2)); }
+function z_b_index_of($a, $b) { $p = strpos(z_ns($a, "index_of", 1), z_ns($b, "index_of", 2)); return $p === false ? -1 : $p; }
+function z_b_repeat($a, $b) { $x = z_ns($a, "repeat", 1); $n = z_ni($b, "repeat", 2); return $n <= 0 ? "" : str_repeat($x, $n); }
+function z_b_substr($s, $a, $l = null) {
+    $x = z_ns($s, "substr", 1); $len = strlen($x); $st = z_ni($a, "substr", 2);
+    if ($st < 0) { $st = $len + $st; if ($st < 0) $st = 0; } if ($st > $len) $st = $len;
+    if (is_int($l)) { $n = $l >= 0 ? $l : $len - $st + $l; if ($n < 0) $n = 0; } else $n = $len - $st;
+    if ($st + $n > $len) $n = $len - $st;
+    return z_lossy(substr($x, $st, $n));
+}
+function z_b_join($a, $sep) { $x = z_na($a, "join", 1); $p = []; foreach ($x as $v) $p[] = z_text($v); return implode(is_string($sep) ? $sep : "", $p); }
+function z_b_in_array($n, $arr) { foreach (z_na($arr, "in_array", 2) as $v) if ($v === $n) return true; return false; }
+function z_b_range($a, $b) { $x = z_ni($a, "range", 1); $y = z_ni($b, "range", 2); $r = []; if ($x <= $y) { for ($i = $x; ; $i++) { $r[] = $i; if ($i === $y) break; } } else { for ($i = $x; ; $i--) { $r[] = $i; if ($i === $y) break; } } return $r; }
+function z_b_keys($a) { return array_keys(z_na($a, "keys", 1)); }
+function z_b_values($a) { return array_values(z_na($a, "values", 1)); }
+function z_b_has_key($a, $k) { return array_key_exists(z_k($k), z_na($a, "has_key", 1)); }
+function z_b_upper($v) { return strtr(z_ns($v, "upper", 1), "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"); }
+function z_b_lower($v) { return strtr(z_ns($v, "lower", 1), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"); }
+function z_b_replace($a, $f, $t) { $s = z_ns($a, "replace", 1); $x = z_ns($f, "replace", 2); $y = z_ns($t, "replace", 3); return $x === "" ? $s : str_replace($x, $y, $s); }
+function z_chars($s) { $r = []; $n = strlen($s); for ($i = 0; $i < $n;) { $k = z_u8len(ord($s[$i])); if ($i + $k > $n) $k = $n - $i; $r[] = substr($s, $i, $k); $i += $k; } return $r; }
+function z_b_split($a, $sep) { $s = z_ns($a, "split", 1); $x = z_ns($sep, "split", 2); return $x === "" ? z_chars($s) : explode($x, $s); }
+function z_b_chars($a) { return z_chars(z_ns($a, "chars", 1)); }
+function z_u8count($s) { $n = 0; $l = strlen($s); for ($i = 0; $i < $l; $i++) if ((ord($s[$i]) & 0xC0) !== 0x80) $n++; return $n; }
+function z_pad($a, $n, $p, $left, $f) {
+    $s = z_ns($a, $f, 1); $w = z_ni($n, $f, 2); if ($w < 0) $w = 0;
+    $pc = " "; if (is_string($p) && $p !== "") { $k = z_u8len(ord($p[0])); $pc = substr($p, 0, $k); }
+    $l = z_u8count($s); if ($l >= $w) return $a;
+    $pad = str_repeat($pc, $w - $l); return $left ? $pad . $s : $s . $pad;
+}
+function z_b_pad_left($a, $n, $p = null) { return z_pad($a, $n, $p, true, "pad_left"); }
+function z_b_pad_right($a, $n, $p = null) { return z_pad($a, $n, $p, false, "pad_right"); }
+function z_b_array_slice($a, $s, $l = null) {
+    $x = array_values(z_na($a, "array_slice", 1)); $len = count($x); $st = z_ni($s, "array_slice", 2);
+    if ($st < 0) { $st = $len + $st; if ($st < 0) $st = 0; } if ($st > $len) $st = $len;
+    $n = is_int($l) ? $l : $len; if ($n < 0) $n = 0; $end = $st + $n; if ($end > $len) $end = $len;
+    return array_slice($x, $st, $end - $st);
+}
+function z_b_reverse($a) {
+    if (is_string($a)) return implode("", array_reverse(z_chars($a)));
+    if (!is_array($a)) z_die("reverse: niedostępne dla " . z_tn($a));
+    return array_reverse(array_values($a));
+}
+function z_b_sort($a) { $x = array_values(z_na($a, "sort", 1)); usort($x, \'z_cmp\'); return $x; }
+function z_b_push($a, $v) { z_na($a, "push", 1); $a[] = $v; return $a; }
+function z_b_dump($v) { echo z_text($v, true), "\\n"; return null; }
+function z_first($v, $f) { $s = z_ns($v, $f, 1); return $s === "" ? null : ord($s[0]); }
+function z_b_is_digit($v) { $c = z_first($v, "is_digit"); return $c !== null && $c >= 48 && $c <= 57; }
+function z_b_is_alpha($v) { $c = z_first($v, "is_alpha"); return $c !== null && (($c >= 65 && $c <= 90) || ($c >= 97 && $c <= 122) || $c === 95 || $c >= 0x80); }
+function z_b_is_alnum($v) { $c = z_first($v, "is_alnum"); return $c !== null && (($c >= 48 && $c <= 57) || ($c >= 65 && $c <= 90) || ($c >= 97 && $c <= 122) || $c === 95 || $c >= 0x80); }
+function z_b_is_space($v) { $c = z_first($v, "is_space"); return $c !== null && ($c === 32 || ($c >= 9 && $c <= 13)); }
+function z_b_is_hex_digit($v) { $c = z_first($v, "is_hex_digit"); return $c !== null && (($c >= 48 && $c <= 57) || ($c >= 65 && $c <= 70) || ($c >= 97 && $c <= 102)); }
+function z_b_to_hex($v) { return dechex(z_ni($v, "to_hex", 1)); }
+function z_b_read_line() {
+    $l = fgets(STDIN); if ($l === false) return null;
+    $l = substr($l, -1) === "\\n" ? substr($l, 0, -1) : $l; return rtrim($l, "\\r");
+}
+function z_b_zs_obj_new($cls) { return new ZObj($cls); }
+function z_b_zs_obj_class($o) { return $o instanceof ZObj ? $o->cls : null; }
+function z_b_zs_obj_get($o, $name) {
+    if (!($o instanceof ZObj)) { if ($o === null) z_die("dostęp do właściwości `$name` wartości null"); z_die("dostęp do właściwości `$name` typu " . z_tn($o)); }
+    if (!array_key_exists(z_k($name), $o->f)) z_die("obiekt klasy " . $o->cls . " nie ma właściwości $name");
+    return $o->f[z_k($name)];
+}
+function z_b_zs_obj_take($o, $name) { $v = z_b_zs_obj_get($o, $name); $o->f[z_k($name)] = null; return $v; }
+function z_b_zs_obj_set($o, $name, $v) { if (!($o instanceof ZObj)) z_die("zapis właściwości `$name` na wartości typu " . z_tn($o)); $o->f[z_k($name)] = $v; return $v; }
+function z_b_zs_obj_put($o, $name, $v) { $o->f[z_k($name)] = $v; return $v; }
+function z_b_zs_no_method($o, $name) { if ($o instanceof ZObj) z_die("klasa " . $o->cls . " nie ma metody $name"); z_die("wywołanie metody `$name` na wartości typu " . z_tn($o)); }
+function z_b_zs_no_class($name) { z_die("nieznana klasa $name"); }
+function z_b_zs_mkfn($id, $cap) { return new ZFn($id, $cap); }
+function z_b_zs_fn_id($f) { if ($f instanceof ZFn) return $f->id; if (is_string($f)) return $f; return null; }
+function z_b_zs_fn_cap($f) { return $f instanceof ZFn ? $f->cap : null; }
+function z_b_is_callable($f) { return $f instanceof ZFn; }
+$GLOBALS[\'z_statics\'] = [];
+function z_b_zs_sget($name) { return $GLOBALS[\'z_statics\'][z_k($name)] ?? null; }
+function z_b_zs_sset($name, $v) { $GLOBALS[\'z_statics\'][z_k($name)] = $v; return $v; }
+
+// ───── moduły ─────
+function z_iodie($p, $what = null) { $e = $GLOBALS[\'z_lasterr\'] ?? null; $m = $what ?? ($e ? preg_replace(\'/^.*: /\', \'\', $e) : "błąd wejścia/wyjścia"); z_die("$p: $m"); }
+function z_isfile($p) { return is_file($p); }
+function z_withext($base) { foreach ([".zsharp", ".zs"] as $e) if (is_file($base . $e)) return $base . $e; return null; }
+function z_manifest_member($toml, $name) {
+    $t = @file_get_contents($toml); if ($t === false) return null;
+    foreach (explode("\\n", $t) as $ln) if (preg_match(\'/^[ \\t]*([A-Za-z0-9_]+)[ \\t]*=[ \\t]*"([^"]*)"/\', $ln, $m) && $m[1] === $name) return $m[2];
+    return null;
+}
+function z_m_System_resolveImport($segs, $dir) {
+    if (!is_array($segs)) z_die("System.resolveImport: argument 1 musi być tablicą");
+    z_ns($dir, "System.resolveImport", 2); $names = array_map(\'z_text\', array_values($segs)); if (!count($names)) return null;
+    if ($names[0] === "Workspace" && count($names) >= 2) {
+        $cur = $dir;
+        for ($up = 0; $up < 40; $up++) {
+            foreach (["", "/Z-Sharp"] as $sub) {
+                $mem = z_manifest_member($cur . $sub . "/Z#.toml", $names[1]);
+                if ($mem !== null) {
+                    $base = $cur . $sub . "/" . $mem;
+                    if (is_file($base)) {
+                        for ($k = 2; $k < count($names); $k++) { $base = z_withext(dirname($base) . "/" . $names[$k]); if ($base === null) return null; }
+                        return $base;
+                    }
+                }
+            }
+            $sl = strrpos($cur, "/");
+            if ($sl === false || $sl === 0) { if ($cur !== "/" && $cur !== ".") $cur = "."; else break; if ($up > 0 && $cur === ".") break; } else $cur = substr($cur, 0, $sl);
+            if ($cur === "." && $up > 0) $cur = getcwd();
+        }
+        return null;
+    }
+    if ($names[0] === "Std" && count($names) === 2) {
+        $lo = strtolower($names[1]);
+        foreach ([getenv("ZS_STD") ? getenv("ZS_STD") . "/$lo.zsharp" : null, getenv("ZS_HOME") ? getenv("ZS_HOME") . "/stdlib/$lo.zsharp" : null] as $p) if ($p && is_file($p)) return $p;
+        return null;
+    }
+    $dirs = [$dir, getcwd()]; if (getenv("ZS_PATH")) foreach (explode(":", getenv("ZS_PATH")) as $t) if ($t !== "") $dirs[] = $t;
+    foreach ($dirs as $d) { $r = z_withext($d . "/" . implode("/", $names)); if ($r) return $r; }
+    return null;
+}
+function z_spawn($cmd, $args, $inherit) {
+    z_ns($cmd, "Process", 1); $av = array_map(\'z_text\', array_values(z_na($args, "Process", 2)));
+    $argv = array_merge([$cmd], $av);
+    if ($inherit) {
+        fflush(STDOUT); $p = @proc_open($argv, [], $pipes);
+        if (!is_resource($p)) return [127, "", "$cmd: No such file or directory\\n"];
+        $rc = proc_close($p); return [$rc < 0 ? -1 : $rc, "", ""];
+    }
+    $p = @proc_open($argv, [0 => ["pipe", "r"], 1 => ["pipe", "w"], 2 => ["pipe", "w"]], $pipes);
+    if (!is_resource($p)) return [127, "", "$cmd: No such file or directory\\n"];
+    fclose($pipes[0]); stream_set_blocking($pipes[1], false); stream_set_blocking($pipes[2], false);
+    $o = ""; $e = ""; $open = [$pipes[1], $pipes[2]];
+    while ($open) {
+        $r = $open; $w = null; $x = null; if (@stream_select($r, $w, $x, 1) === false) break;
+        foreach ($r as $s) { $d = fread($s, 65536); if ($d === false || ($d === "" && feof($s))) { $open = array_values(array_filter($open, fn($q) => $q !== $s)); continue; } if ($s === $pipes[1]) $o .= $d; else $e .= $d; }
+    }
+    fclose($pipes[1]); fclose($pipes[2]); $st = proc_get_status($p); $rc = proc_close($p);
+    if (isset($st[\'running\']) && !$st[\'running\'] && $st[\'exitcode\'] >= 0) $rc = $st[\'exitcode\'];
+    if ($rc === 127 && $e === "") $e = "$cmd: No such file or directory\\n";
+    return [$rc < 0 ? -1 : $rc, $o, $e];
+}
+function z_m_Process_run($c, $a) { [$s, $o, $e] = z_spawn($c, $a, false); return ["status" => $s, "stdout" => $o, "stderr" => $e]; }
+function z_m_Process_exec($c, $a) { return z_spawn($c, $a, true)[0]; }
+function z_m_Math_sqrt($v) { return sqrt(z_nf($v, "Math.sqrt", 1)); }
+function z_m_Math_floor($v) { return (int)floor(z_nf($v, "Math.floor", 1)); }
+function z_m_Math_ceil($v) { return (int)ceil(z_nf($v, "Math.ceil", 1)); }
+function z_m_Math_round($v) { return (int)round(z_nf($v, "Math.round", 1)); }
+function z_m_Math_abs($v) { if (is_int($v)) return $v < 0 ? z_neg($v) : $v; if (is_float($v)) return abs($v); z_die("Math.abs: " . z_tn($v)); }
+function z_m_Math_pow($a, $b) { return z_pow($a, $b); }
+function z_m_Math_min($a, $b) { return z_cmp($a, $b) <= 0 ? $a : $b; }
+function z_m_Math_max($a, $b) { return z_cmp($a, $b) <= 0 ? $b : $a; }
+function z_m_System_args() { global $argv; return array_values($argv); }
+function z_m_System_env($k) { $e = getenv(z_ns($k, "System.env", 1)); return $e === false ? null : $e; }
+function z_m_System_os() { return PHP_OS_FAMILY === "Darwin" ? "macos" : strtolower(PHP_OS_FAMILY); }
+function z_m_System_architecture() { $m = php_uname("m"); return $m === "x86_64" || $m === "amd64" ? "x86_64" : ($m === "aarch64" || $m === "arm64" ? "aarch64" : "unknown"); }
+function z_m_System_time() { return microtime(true); }
+function z_m_System_cpuCount() { $n = (int)@shell_exec("nproc 2>/dev/null"); return $n > 0 ? $n : 1; }
+function z_m_System_version() { return "0.0.1"; }
+function z_m_System_dirname($p) {
+    $s = z_ns($p, "System.dirname", 1); $i = strlen($s); while ($i > 1 && $s[$i - 1] === "/") $i--; while ($i > 0 && $s[$i - 1] !== "/") $i--; while ($i > 1 && $s[$i - 1] === "/") $i--;
+    if ($i === 0) return "."; if ($i === 1 && $s[0] === "/") return "/"; return substr($s, 0, $i);
+}
+function z_m_System_setEnv($k, $v) { putenv(z_ns($k, "System.setEnv", 1) . "=" . z_text($v)); return null; }
+function z_m_System_unsetEnv($k) { putenv(z_ns($k, "System.unsetEnv", 1)); return null; }
+function z_m_System_environ() { $e = getenv(); ksort($e, SORT_STRING); return $e; }
+function z_m_System_cwd() { return getcwd(); }
+function z_m_System_chdir($p) { if (!@chdir(z_ns($p, "System.chdir", 1))) z_iodie($p); return null; }
+function z_m_System_pid() { return getmypid(); }
+function z_m_System_hostname() { return gethostname(); }
+function z_m_System_bytes($s) { return array_values(unpack("C*", z_ns($s, "System.bytes", 1) . "") ?: []); }
+function z_m_System_fromBytes($a) { $s = ""; foreach (z_na($a, "System.fromBytes", 1) as $b) $s .= chr($b & 255); return z_lossy($s); }
+function z_m_System_nowNanos() { return (int)(microtime(true) * 1e6) * 1000; }
+function z_m_System_monotonic() { static $t0 = null; $n = hrtime(true); if ($t0 === null) $t0 = $n; return $n - $t0 + 1000000000; }
+function z_m_System_sleep($ms) { $m = z_ni($ms, "System.sleep", 1); if ($m > 0) usleep($m * 1000); return null; }
+function z_m_System_localOffset($t) { return (new DateTime("@" . z_ni($t, "System.localOffset", 1)))->setTimezone(new DateTimeZone(date_default_timezone_get()))->getOffset(); }
+function z_m_System_gc() { return null; }
+function z_m_System_gcStats() { return []; }
+function z_m_File_read($p) { $d = @file_get_contents(z_ns($p, "File.read", 1)); if ($d === false) z_iodie($p); return $d; }
+function z_m_File_write($p, $d) { if (@file_put_contents(z_ns($p, "File.write", 1), z_text($d)) === false) z_iodie($p); return null; }
+function z_m_File_append($p, $d) { if (@file_put_contents(z_ns($p, "File.append", 1), z_text($d), FILE_APPEND) === false) z_iodie($p); return null; }
+function z_m_File_exists($p) { return is_file(z_ns($p, "File.exists", 1)); }
+function z_m_File_delete($p) { if (!@unlink(z_ns($p, "File.delete", 1))) z_iodie($p); return null; }
+function z_m_File_stat($p) {
+    $s = @lstat(z_ns($p, "File.stat", 1)); if ($s === false) return null; $m = $s[\'mode\'] & 0170000;
+    return ["kind" => $m === 0120000 ? "link" : ($m === 0040000 ? "dir" : ($m === 0100000 ? "file" : "other")), "size" => $s[\'size\'], "mtime" => $s[\'mtime\'], "mode" => $s[\'mode\'] & 07777];
+}
+function z_m_File_rename($a, $b) { if (!@rename(z_ns($a, "File.rename", 1), z_ns($b, "File.rename", 2))) z_iodie($a); return null; }
+function z_m_File_realpath($p) { $r = realpath(z_ns($p, "File.realpath", 1)); if ($r === false) z_iodie($p, "No such file or directory"); return $r; }
+function z_m_File_chmod($p, $m) { if (!@chmod(z_ns($p, "File.chmod", 1), z_ni($m, "File.chmod", 2))) z_iodie($p); return null; }
+function z_m_File_symlink($t, $l) { if (!@symlink(z_ns($t, "File.symlink", 1), z_ns($l, "File.symlink", 2))) z_iodie($l); return null; }
+function z_m_File_readlink($p) { $r = @readlink(z_ns($p, "File.readlink", 1)); if ($r === false) z_iodie($p); return $r; }
+function z_m_Directory_create($p) { z_ns($p, "Directory.create", 1); if (!is_dir($p) && !@mkdir($p, 0777, true) && !is_dir($p)) z_iodie($p); return null; }
+function z_m_Directory_exists($p) { return is_dir(z_ns($p, "Directory.exists", 1)); }
+function z_m_Directory_list($p) { $l = @scandir(z_ns($p, "Directory.list", 1), SCANDIR_SORT_NONE); if ($l === false) z_iodie($p); $l = array_values(array_filter($l, fn($x) => $x !== "." && $x !== "..")); sort($l, SORT_STRING); return $l; }
+function z_m_Directory_remove($p) { if (!@rmdir(z_ns($p, "Directory.remove", 1))) z_iodie($p); return null; }
+foreach (["tcpConnect", "tcpListen", "accept", "read", "write", "close", "setTimeout", "udpBind", "sendTo", "recvFrom", "resolve", "localAddr", "peerAddr"] as $__n) { eval("function z_m_Socket_$__n(...\\$a) { z_die(\'Socket.$__n: niedostępne w celu php (użyj celu c / zsc)\'); }"); }
+
+function z_echo(...$a) { echo implode(" ", array_map(\'z_text\', $a)), "\\n"; return null; }
+function z_necho(...$a) { echo implode("", array_map(\'z_text\', $a)); return null; }
+function z_eecho(...$a) { fwrite(STDERR, implode(" ", array_map(\'z_text\', $a)) . "\\n"); return null; }
+function z_exit($c = 0) { exit(is_int($c) ? $c : 0); }
+function z_dump($v) { return z_b_dump($v); }
+function z_run($top, $main, $callsMain) {
+    $rc = 0;
+    try { $top(); if ($main !== null && !$callsMain) { $r = $main(); if (is_int($r)) $rc = $r; } }
+    catch (ZEx $e) {
+        $v = $e->val;
+        if ($v instanceof ZObj) { fwrite(STDERR, "Nieobsłużony wyjątek " . $v->cls . ": " . z_text($v->f[\'message\'] ?? null) . " (linia " . (is_int($v->f[\'line\'] ?? null) ? $v->f[\'line\'] : 0) . ")\\n"); }
+        else fwrite(STDERR, "Nieobsłużony wyjątek " . ($v->kind ? "Error" : "Exception") . ": " . z_text($v->msg) . " (linia " . $v->line . ")\\n");
+        $rc = 1;
+    }
+    exit($rc);
+}
+'; }
+    if ($name === "zs_runtime.rs") { return '#[allow(dead_code, unused_variables, unused_mut, unused_assignments, unused_parens, non_snake_case, non_upper_case_globals, unreachable_code, unused_imports, clippy::all)]
+pub mod z {
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::rc::Rc;
+
+pub type S = Rc<[u8]>;
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum K { I(i64), S(S) }
+#[derive(Clone)]
+pub struct Arr { pub keys: Vec<K>, pub vals: Vec<V>, pub map: HashMap<K, usize>, pub next: i64 }
+pub struct ExcD { pub kind: i32, pub msg: V, pub line: Cell<i64> }
+pub struct ObjD { pub cls: S, pub f: RefCell<Arr> }
+#[derive(Clone)]
+pub enum V { Null, Bool(bool), Int(i64), Float(f64), Str(S), Arr(Rc<Arr>), Obj(Rc<ObjD>), Exc(Rc<ExcD>), Fn(Rc<(V, V)>) }
+pub enum PK { K(V), Push }
+pub use PK::Push;
+pub fn k(v: V) -> PK { PK::K(v) }
+pub enum Fl { N, Ret(V), Jmp(i32) }
+pub struct Pl(pub V);
+unsafe impl Send for Pl {}
+
+thread_local! {
+    static LINE: Cell<i64> = Cell::new(0);
+    static OUT: RefCell<Vec<u8>> = RefCell::new(Vec::new());
+    static STATICS: RefCell<Arr> = RefCell::new(Arr::new());
+    static ARGS: RefCell<Vec<Vec<u8>>> = RefCell::new(Vec::new());
+}
+pub fn line(n: i64) { LINE.with(|l| l.set(n)); }
+pub fn s(x: &str) -> V { V::Str(Rc::from(x.as_bytes())) }
+pub fn sb(x: &[u8]) -> V { V::Str(Rc::from(x)) }
+pub fn sv(x: Vec<u8>) -> V { V::Str(Rc::from(x)) }
+pub fn int(i: i64) -> V { V::Int(i) }
+
+// ───── wyjście ─────
+pub fn flush() { OUT.with(|o| { let mut o = o.borrow_mut(); if !o.is_empty() { let so = std::io::stdout(); let mut h = so.lock(); let _ = h.write_all(&o); let _ = h.flush(); o.clear(); } }); }
+fn out(b: &[u8]) { OUT.with(|o| { let mut o = o.borrow_mut(); o.extend_from_slice(b); if o.len() > 65536 { drop(o); flush(); } }); }
+fn err(b: &[u8]) { flush(); let se = std::io::stderr(); let mut h = se.lock(); let _ = h.write_all(b); }
+
+// ───── wyjątki ─────
+pub fn raise(e: V) -> ! {
+    match &e {
+        V::Exc(x) => { if x.line.get() == 0 { x.line.set(LINE.with(|l| l.get())); } }
+        V::Obj(o) => { let mut f = o.f.borrow_mut(); let cur = f.get(&K::S(Rc::from(&b"line"[..]))); if !matches!(cur, Some(V::Int(n)) if *n != 0) { f.put(K::S(Rc::from(&b"line"[..])), V::Int(LINE.with(|l| l.get()))); } }
+        _ => {}
+    }
+    std::panic::resume_unwind(Box::new(Pl(e)))
+}
+pub fn die(m: &str) -> ! { let e = V::Exc(Rc::new(ExcD { kind: 1, msg: s(m), line: Cell::new(LINE.with(|l| l.get())) })); std::panic::resume_unwind(Box::new(Pl(e))) }
+pub fn new_exc(kind: i32, msg: V) -> V { V::Exc(Rc::new(ExcD { kind, msg, line: Cell::new(0) })) }
+pub fn throwv(x: &V) -> ! { if !matches!(x, V::Exc(_) | V::Obj(_)) { die("throw wymaga obiektu typu Throwable"); } raise(x.clone()) }
+pub fn guard<F: FnOnce() -> Fl>(f: F) -> Result<Fl, V> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => Ok(r),
+        Err(p) => match p.downcast::<Pl>() {
+            Ok(v) => Err(v.0),
+            Err(p) => {
+                if p.is::<ExitCode>() { std::panic::resume_unwind(p) }
+                let m = if let Some(s) = p.downcast_ref::<&str>() { s.to_string() } else if let Some(s) = p.downcast_ref::<String>() { s.clone() } else { "błąd wewnętrzny".to_string() };
+                Err(new_exc(1, s(&m)))
+            }
+        },
+    }
+}
+pub fn rethrow(e: V) -> ! { std::panic::resume_unwind(Box::new(Pl(e))) }
+pub fn exc_is(x: &V, kind: i32) -> bool { matches!(x, V::Exc(e) if kind == 0 || e.kind == kind) }
+pub fn get_message(x: &V) -> V { match x { V::Exc(e) => e.msg.clone(), _ => die(&format!("wywołanie metody `getMessage` na wartości typu {}", tn(x))) } }
+
+// ───── typy i tekst ─────
+pub fn tn(v: &V) -> String {
+    match v { V::Null => "null".into(), V::Bool(_) => "bool".into(), V::Int(_) => "int".into(), V::Float(_) => "float".into(), V::Str(_) => "string".into(),
+        V::Arr(_) => "array".into(), V::Obj(o) => String::from_utf8_lossy(&o.cls).into_owned(), V::Fn(_) => "function".into(), V::Exc(_) => "object".into() }
+}
+fn is_num(v: &V) -> bool { matches!(v, V::Int(_) | V::Float(_)) }
+fn as_f(v: &V) -> f64 { match v { V::Int(i) => *i as f64, V::Float(f) => *f, _ => 0.0 } }
+pub fn fmt_float(f: f64) -> String {
+    if f.is_nan() { return "NaN".into(); }
+    if f.is_infinite() { return if f > 0.0 { "Infinity".into() } else { "-Infinity".into() }; }
+    if f == f.floor() && f.abs() < 1e15 { return format!("{:.1}", f); }
+    format!("{}", f)
+}
+fn dump_str(b: &[u8], o: &mut Vec<u8>) {
+    o.push(b\'"\');
+    for &c in b {
+        match c { b\'"\' => o.extend_from_slice(b"\\\\\\""), b\'\\\\\' => o.extend_from_slice(b"\\\\\\\\"), b\'\\n\' => o.extend_from_slice(b"\\\\n"), b\'\\r\' => o.extend_from_slice(b"\\\\r"),
+            b\'\\t\' => o.extend_from_slice(b"\\\\t"), 0 => o.extend_from_slice(b"\\\\0"), c if c < 0x20 || c == 0x7f => o.extend_from_slice(format!("\\\\u{{{:x}}}", c).as_bytes()), c => o.push(c) }
+    }
+    o.push(b\'"\');
+}
+fn key_text(k: &K, o: &mut Vec<u8>) { match k { K::I(i) => o.extend_from_slice(i.to_string().as_bytes()), K::S(s) => dump_str(s, o) } }
+fn text_into(v: &V, o: &mut Vec<u8>, dump: bool) {
+    match v {
+        V::Null => o.extend_from_slice(b"null"), V::Bool(b) => o.extend_from_slice(if *b { b"true" } else { b"false" }),
+        V::Int(i) => o.extend_from_slice(i.to_string().as_bytes()), V::Float(f) => o.extend_from_slice(fmt_float(*f).as_bytes()),
+        V::Str(s) => if dump { dump_str(s, o) } else { o.extend_from_slice(s) },
+        V::Arr(a) => {
+            let seq = a.keys.iter().enumerate().all(|(i, k)| *k == K::I(i as i64));
+            o.push(b\'[\');
+            for i in 0..a.keys.len() { if i > 0 { o.extend_from_slice(b", "); } if !seq { key_text(&a.keys[i], o); o.extend_from_slice(b" => "); } text_into(&a.vals[i], o, true); }
+            o.push(b\']\');
+        }
+        V::Obj(x) => { o.extend_from_slice(b"<object "); o.extend_from_slice(&x.cls); o.push(b\'>\'); }
+        V::Fn(_) => o.extend_from_slice(b"<function>"),
+        V::Exc(e) => o.extend_from_slice(if e.kind != 0 { b"<object Error>" } else { b"<object Exception>" }),
+    }
+}
+pub fn text(v: &V) -> Vec<u8> { let mut o = Vec::new(); text_into(v, &mut o, false); o }
+pub fn tstr(v: &V) -> V { match v { V::Str(_) => v.clone(), _ => sv(text(v)) } }
+pub fn truthy(v: &V) -> bool {
+    match v { V::Null => false, V::Bool(b) => *b, V::Int(i) => *i != 0, V::Float(f) => *f != 0.0, V::Str(s) => !(s.is_empty() || &**s == b"0"), V::Arr(a) => !a.keys.is_empty(), _ => true }
+}
+
+// ───── tablice ─────
+impl Arr {
+    pub fn new() -> Arr { Arr { keys: Vec::new(), vals: Vec::new(), map: HashMap::new(), next: 0 } }
+    pub fn get(&self, k: &K) -> Option<&V> { self.map.get(k).map(|&i| &self.vals[i]) }
+    pub fn put(&mut self, k: K, v: V) {
+        if let Some(&i) = self.map.get(&k) { self.vals[i] = v; return; }
+        if let K::I(n) = &k { if *n >= self.next { self.next = *n + 1; } }
+        self.map.insert(k.clone(), self.keys.len()); self.keys.push(k); self.vals.push(v);
+    }
+}
+pub fn arr_new() -> V { V::Arr(Rc::new(Arr::new())) }
+fn norm_key(k: &V) -> K {
+    match k {
+        V::Int(i) => K::I(*i), V::Bool(b) => K::I(*b as i64),
+        V::Float(f) => { if f.is_finite() && *f == f.floor() && f.abs() < 9.2e18 { K::I(*f as i64) } else { die("niepoprawny klucz tablicy typu float") } }
+        V::Str(s) => {
+            let n = s.len();
+            if n > 0 && n <= 20 {
+                let neg = s[0] == b\'-\'; let d = if neg { &s[1..] } else { &s[..] };
+                if !d.is_empty() && d.iter().all(|c| c.is_ascii_digit()) && (d[0] != b\'0\' || d.len() == 1) && !(neg && d == b"0") {
+                    if let Ok(t) = std::str::from_utf8(s) { if let Ok(i) = t.parse::<i64>() { return K::I(i); } }
+                }
+            }
+            K::S(s.clone())
+        }
+        _ => die(&format!("niepoprawny klucz tablicy typu {}", tn(k))),
+    }
+}
+fn key_val(k: &K) -> V { match k { K::I(i) => V::Int(*i), K::S(s) => V::Str(s.clone()) } }
+pub fn arr_lit(items: Vec<(Option<V>, V)>) -> V {
+    let mut a = Arr::new();
+    for (k, v) in items { match k { None => { let n = a.next; a.put(K::I(n), v) } Some(k) => a.put(norm_key(&k), v) } }
+    V::Arr(Rc::new(a))
+}
+fn slot<\'a>(base: &\'a mut V, key: &PK) -> &\'a mut V {
+    if matches!(base, V::Null) { *base = arr_new(); }
+    match base {
+        V::Arr(rc) => {
+            let a = Rc::make_mut(rc);
+            let kk = match key { PK::Push => K::I(a.next), PK::K(v) => norm_key(v) };
+            if !a.map.contains_key(&kk) { a.put(kk.clone(), V::Null); }
+            let i = a.map[&kk]; &mut a.vals[i]
+        }
+        other => die(&format!("nie można indeksować wartości typu {} przy zapisie", tn(other))),
+    }
+}
+pub fn set_path(base: &mut V, path: &[PK], val: V) {
+    let mut cur = base;
+    for p in path { cur = slot(cur, p); }
+    *cur = val;
+}
+pub fn get_path(base: &V, path: &[V]) -> V { let mut cur = base.clone(); for p in path { cur = index(&cur, p); } cur }
+pub fn get_path_opt(base: &V, path: &[V]) -> V { let mut cur = base.clone(); for p in path { cur = index_opt(&cur, p); } cur }
+fn index_impl(a: &V, k: &V, quiet: bool) -> V {
+    match a {
+        V::Arr(x) => { let nk = norm_key(k); if let Some(v) = x.get(&nk) { return v.clone(); } if quiet { return V::Null; } let mut t = Vec::new(); key_text(&nk, &mut t); die(&format!("brak klucza {}", String::from_utf8_lossy(&t))) }
+        V::Str(s) => {
+            let ki = match k { V::Int(i) => *i, _ => die("indeks tekstu musi być liczbą całkowitą") };
+            let len = s.len() as i64; let i = if ki < 0 { len + ki } else { ki };
+            if i < 0 || i >= len { if quiet { return V::Null; } die(&format!("indeks {} poza zakresem tekstu (długość {})", i, len)); }
+            let c = s[i as usize];
+            if c & 0xC0 == 0x80 { if quiet { return V::Null; } die(&format!("indeks {} wskazuje środek znaku UTF-8", i)); }
+            let mut n = if c < 0x80 { 1 } else if c < 0xE0 { 2 } else if c < 0xF0 { 3 } else { 4 }; if i + n > len { n = len - i; }
+            sb(&s[i as usize..(i + n) as usize])
+        }
+        V::Null => { if quiet { V::Null } else { die("indeksowanie wartości null") } }
+        _ => die(&format!("typ {} nie obsługuje indeksowania", tn(a))),
+    }
+}
+pub fn index(a: &V, k: &V) -> V { index_impl(a, k, false) }
+pub fn index_opt(a: &V, k: &V) -> V { index_impl(a, k, true) }
+pub fn foreach_arr(v: &V) -> Rc<Arr> { match v { V::Arr(a) => a.clone(), _ => die(&format!("foreach wymaga tablicy, jest {}", tn(v))) } }
+pub fn fe_key(a: &Rc<Arr>, i: usize) -> V { key_val(&a.keys[i]) }
+pub fn fe_val(a: &Rc<Arr>, i: usize) -> V { a.vals[i].clone() }
+pub fn fe_len(a: &Rc<Arr>) -> usize { a.keys.len() }
+
+// ───── porównania i operatory ─────
+pub fn ident(a: &V, b: &V) -> bool {
+    match (a, b) {
+        (V::Null, V::Null) => true, (V::Bool(x), V::Bool(y)) => x == y, (V::Int(x), V::Int(y)) => x == y, (V::Float(x), V::Float(y)) => x == y,
+        (V::Str(x), V::Str(y)) => x == y,
+        (V::Arr(x), V::Arr(y)) => Rc::ptr_eq(x, y) || (x.keys.len() == y.keys.len() && x.keys.iter().zip(y.keys.iter()).all(|(p, q)| p == q) && x.vals.iter().zip(y.vals.iter()).all(|(p, q)| ident(p, q))),
+        (V::Obj(x), V::Obj(y)) => Rc::ptr_eq(x, y), (V::Exc(x), V::Exc(y)) => Rc::ptr_eq(x, y), (V::Fn(x), V::Fn(y)) => Rc::ptr_eq(x, y),
+        _ => false,
+    }
+}
+pub fn eq(a: &V, b: &V) -> bool { if is_num(a) && is_num(b) && std::mem::discriminant(a) != std::mem::discriminant(b) { return as_f(a) == as_f(b); } ident(a, b) }
+pub fn cmp(a: &V, b: &V) -> i32 {
+    match (a, b) {
+        (V::Int(x), V::Int(y)) => (x > y) as i32 - (x < y) as i32,
+        (V::Str(x), V::Str(y)) => match x.cmp(y) { std::cmp::Ordering::Less => -1, std::cmp::Ordering::Equal => 0, _ => 1 },
+        (V::Bool(x), V::Bool(y)) => (*x as i32) - (*y as i32),
+        _ if is_num(a) && is_num(b) => { let (x, y) = (as_f(a), as_f(b)); if x < y { -1 } else if x > y { 1 } else { 0 } }
+        _ => die(&format!("nie można porównać {} z {}", tn(a), tn(b))),
+    }
+}
+pub fn lt(a: &V, b: &V) -> bool { cmp(a, b) < 0 } pub fn gt(a: &V, b: &V) -> bool { cmp(a, b) > 0 }
+pub fn le(a: &V, b: &V) -> bool { cmp(a, b) <= 0 } pub fn ge(a: &V, b: &V) -> bool { cmp(a, b) >= 0 }
+fn bad(op: &str, a: &V, b: &V) -> ! { die(&format!("operacja {} niedostępna dla {} i {}", op, tn(a), tn(b))) }
+const OVF: &str = "przepełnienie liczby całkowitej";
+pub fn add(a: &V, b: &V) -> V {
+    match (a, b) {
+        (V::Int(x), V::Int(y)) => V::Int(x.checked_add(*y).unwrap_or_else(|| die(OVF))),
+        _ if is_num(a) && is_num(b) => V::Float(as_f(a) + as_f(b)),
+        (V::Arr(x), V::Arr(y)) => { let mut r = (**x).clone(); for i in 0..y.keys.len() { if !r.map.contains_key(&y.keys[i]) { r.put(y.keys[i].clone(), y.vals[i].clone()); } } V::Arr(Rc::new(r)) }
+        _ => bad("Add", a, b),
+    }
+}
+pub fn sub(a: &V, b: &V) -> V { match (a, b) { (V::Int(x), V::Int(y)) => V::Int(x.checked_sub(*y).unwrap_or_else(|| die(OVF))), _ if is_num(a) && is_num(b) => V::Float(as_f(a) - as_f(b)), _ => bad("Sub", a, b) } }
+pub fn mul(a: &V, b: &V) -> V { match (a, b) { (V::Int(x), V::Int(y)) => V::Int(x.checked_mul(*y).unwrap_or_else(|| die(OVF))), _ if is_num(a) && is_num(b) => V::Float(as_f(a) * as_f(b)), _ => bad("Mul", a, b) } }
+pub fn div(a: &V, b: &V) -> V {
+    if !(is_num(a) && is_num(b)) { bad("Div", a, b); }
+    if as_f(b) == 0.0 { die("dzielenie przez zero"); }
+    if let (V::Int(x), V::Int(y)) = (a, b) { if *y == -1 { return V::Int(x.checked_neg().unwrap_or_else(|| die(OVF))); } if x % y == 0 { return V::Int(x / y); } }
+    V::Float(as_f(a) / as_f(b))
+}
+pub fn modulo(a: &V, b: &V) -> V { match (a, b) { (V::Int(x), V::Int(y)) => { if *y == 0 { die("modulo przez zero"); } if *y == -1 { V::Int(0) } else { V::Int(x % y) } } _ => bad("Mod", a, b) } }
+pub fn bit_and(a: &V, b: &V) -> V { match (a, b) { (V::Int(x), V::Int(y)) => V::Int(x & y), _ => bad("BitAnd", a, b) } }
+pub fn bit_or(a: &V, b: &V) -> V { match (a, b) { (V::Int(x), V::Int(y)) => V::Int(x | y), _ => bad("BitOr", a, b) } }
+pub fn bit_xor(a: &V, b: &V) -> V { match (a, b) { (V::Int(x), V::Int(y)) => V::Int(x ^ y), _ => bad("BitXor", a, b) } }
+pub fn shl(a: &V, b: &V) -> V { match (a, b) { (V::Int(x), V::Int(y)) => V::Int(((*x as u64) << (*y & 63)) as i64), _ => bad("Shl", a, b) } }
+pub fn shr(a: &V, b: &V) -> V { match (a, b) { (V::Int(x), V::Int(y)) => V::Int(x >> (*y & 63)), _ => bad("Shr", a, b) } }
+pub fn bit_not(a: &V) -> V { match a { V::Int(x) => V::Int(!x), _ => die(&format!("operator jednoargumentowy BitNot niedostępny dla {}", tn(a))) } }
+pub fn pow(a: &V, b: &V) -> V {
+    if let (V::Int(x), V::Int(y)) = (a, b) {
+        if *y >= 0 {
+            let (mut r, mut base, mut e, mut ovf) = (1i64, *x, *y, false);
+            while e > 0 {
+                if e & 1 == 1 { match r.checked_mul(base) { Some(v) => r = v, None => { ovf = true; break; } } }
+                e >>= 1; if e > 0 { match base.checked_mul(base) { Some(v) => base = v, None => { ovf = true; break; } } }
+            }
+            if !ovf { return V::Int(r); }
+            return V::Float((*x as f64).powf(*y as f64));
+        }
+    }
+    if is_num(a) && is_num(b) { return V::Float(as_f(a).powf(as_f(b))); }
+    bad("Pow", a, b)
+}
+pub fn concat(a: &V, b: &V) -> V { let mut o = text(a); text_into(b, &mut o, false); sv(o) }
+pub fn neg(a: &V) -> V { match a { V::Int(x) => V::Int(x.checked_neg().unwrap_or_else(|| die(OVF))), V::Float(f) => V::Float(-f), _ => die(&format!("operator jednoargumentowy Neg niedostępny dla {}", tn(a))) } }
+pub fn chk(v: V, ty: &str, what: &str) -> V {
+    let ok = match ty { "int" => matches!(v, V::Int(_)), "float" => { if let V::Int(i) = v { return V::Float(i as f64); } matches!(v, V::Float(_)) }
+        "string" => matches!(v, V::Str(_)), "bool" => matches!(v, V::Bool(_)), "array" => matches!(v, V::Arr(_)), _ => matches!(v, V::Obj(_) | V::Exc(_)) };
+    if ok { v } else { die(&format!("{}: oczekiwano {}, otrzymano {}", what, ty, tn(&v))) }
+}
+
+// ───── wbudowane ─────
+fn ns<\'a>(v: &\'a V, f: &str, n: i32) -> &\'a S { match v { V::Str(s) => s, _ => die(&format!("{}: argument #{} powinien być tekstem, jest {}", f, n, tn(v))) } }
+fn ni(v: &V, f: &str, n: i32) -> i64 { match v { V::Int(i) => *i, _ => die(&format!("{}: argument #{} powinien być liczbą całkowitą, jest {}", f, n, tn(v))) } }
+fn nf(v: &V, f: &str, n: i32) -> f64 { if is_num(v) { as_f(v) } else { die(&format!("{}: argument #{} powinien być liczbą, jest {}", f, n, tn(v))) } }
+fn na<\'a>(v: &\'a V, f: &str, n: i32) -> &\'a Rc<Arr> { match v { V::Arr(a) => a, _ => die(&format!("{}: argument #{} powinien być tablicą, jest {}", f, n, tn(v))) } }
+fn arg(a: &[V], i: usize) -> V { a.get(i).cloned().unwrap_or(V::Null) }
+fn is_ws(c: u8) -> bool { c == b\' \' || (9..=13).contains(&c) }
+fn trim_b(s: &[u8]) -> &[u8] { let mut a = 0; let mut b = s.len(); while a < b && is_ws(s[a]) { a += 1; } while b > a && is_ws(s[b - 1]) { b -= 1; } &s[a..b] }
+fn find(h: &[u8], n: &[u8], from: usize) -> Option<usize> { if n.is_empty() { return Some(from); } if n.len() > h.len() { return None; } (from..=h.len() - n.len()).find(|&i| &h[i..i + n.len()] == n) }
+fn u8len(c: u8) -> usize { if c < 0x80 { 1 } else if c < 0xE0 { 2 } else if c < 0xF0 { 3 } else { 4 } }
+fn lossy(b: &[u8]) -> V { sv(String::from_utf8_lossy(b).into_owned().into_bytes()) }
+pub fn b_count(a: &[V]) -> V { match &a[0] { V::Arr(x) => V::Int(x.keys.len() as i64), V::Str(s) => V::Int(s.len() as i64), o => die(&format!("count: niedostępne dla {}", tn(o))) } }
+pub fn b_strlen(a: &[V]) -> V { V::Int(ns(&a[0], "strlen", 1).len() as i64) }
+pub fn b_typeof(a: &[V]) -> V { match &a[0] { V::Obj(o) => V::Str(o.cls.clone()), V::Exc(e) => s(if e.kind != 0 { "Error" } else { "Exception" }), o => s(&tn(o)) } }
+pub fn b_is_int(a: &[V]) -> V { V::Bool(matches!(a[0], V::Int(_))) } pub fn b_is_float(a: &[V]) -> V { V::Bool(matches!(a[0], V::Float(_))) }
+pub fn b_is_string(a: &[V]) -> V { V::Bool(matches!(a[0], V::Str(_))) } pub fn b_is_bool(a: &[V]) -> V { V::Bool(matches!(a[0], V::Bool(_))) }
+pub fn b_is_array(a: &[V]) -> V { V::Bool(matches!(a[0], V::Arr(_))) } pub fn b_is_null(a: &[V]) -> V { V::Bool(matches!(a[0], V::Null)) }
+pub fn b_strval(a: &[V]) -> V { tstr(&a[0]) } pub fn b_boolval(a: &[V]) -> V { V::Bool(truthy(&a[0])) }
+pub fn b_intval(a: &[V]) -> V {
+    match &a[0] {
+        V::Int(_) => a[0].clone(), V::Float(f) => V::Int(if f.is_nan() { 0 } else { *f as i64 }), V::Bool(b) => V::Int(*b as i64), V::Null => V::Int(0),
+        V::Str(st) => {
+            let t = trim_b(st); let ts = std::str::from_utf8(t).unwrap_or("");
+            if !t.is_empty() { if let Ok(i) = ts.parse::<i64>() { return V::Int(i); } if let Ok(f) = ts.parse::<f64>() { return V::Int(if f.is_nan() { 0 } else { f as i64 }); } }
+            V::Int(0)
+        }
+        o => die(&format!("intval: nie można przekonwertować {}", tn(o))),
+    }
+}
+pub fn b_floatval(a: &[V]) -> V { match &a[0] { V::Int(i) => V::Float(*i as f64), V::Float(_) => a[0].clone(), V::Str(st) => { let t = trim_b(st); V::Float(std::str::from_utf8(t).ok().and_then(|x| if x.is_empty() { None } else { x.parse::<f64>().ok() }).unwrap_or(0.0)) } _ => V::Float(0.0) } }
+pub fn b_ord(a: &[V]) -> V { let st = ns(&a[0], "ord", 1); if st.is_empty() { die("ord: pusty tekst"); } V::Int(st[0] as i64) }
+pub fn b_chr(a: &[V]) -> V { let n = ni(&a[0], "chr", 1); match u32::try_from(n).ok().and_then(char::from_u32) { Some(c) => s(&c.to_string()), None => s("") } }
+pub fn b_trim(a: &[V]) -> V { sb(trim_b(ns(&a[0], "trim", 1))) }
+pub fn b_contains(a: &[V]) -> V { V::Bool(find(ns(&a[0], "contains", 1), ns(&a[1], "contains", 2), 0).is_some()) }
+pub fn b_starts_with(a: &[V]) -> V { V::Bool(ns(&a[0], "starts_with", 1).starts_with(ns(&a[1], "starts_with", 2))) }
+pub fn b_ends_with(a: &[V]) -> V { V::Bool(ns(&a[0], "ends_with", 1).ends_with(ns(&a[1], "ends_with", 2))) }
+pub fn b_index_of(a: &[V]) -> V { V::Int(find(ns(&a[0], "index_of", 1), ns(&a[1], "index_of", 2), 0).map(|i| i as i64).unwrap_or(-1)) }
+pub fn b_repeat(a: &[V]) -> V { let x = ns(&a[0], "repeat", 1); let n = ni(&a[1], "repeat", 2).max(0) as usize; sv(x.repeat(n)) }
+pub fn b_substr(a: &[V]) -> V {
+    let x = ns(&a[0], "substr", 1); let len = x.len() as i64; let mut st = ni(&a[1], "substr", 2);
+    if st < 0 { st = (len + st).max(0); } if st > len { st = len; }
+    let mut n = match a.get(2) { Some(V::Int(l)) => if *l >= 0 { *l } else { (len - st + *l).max(0) }, _ => len - st };
+    if st + n > len { n = len - st; }
+    lossy(&x[st as usize..(st + n) as usize])
+}
+pub fn b_join(a: &[V]) -> V {
+    let x = na(&a[0], "join", 1); let sep: &[u8] = match &a[1] { V::Str(s) => s, _ => b"" }; let mut o = Vec::new();
+    for (i, v) in x.vals.iter().enumerate() { if i > 0 { o.extend_from_slice(sep); } text_into(v, &mut o, false); }
+    sv(o)
+}
+pub fn b_in_array(a: &[V]) -> V { let x = na(&a[1], "in_array", 2); V::Bool(x.vals.iter().any(|v| ident(v, &a[0]))) }
+pub fn b_range(a: &[V]) -> V {
+    let (x, y) = (ni(&a[0], "range", 1), ni(&a[1], "range", 2)); let mut r = Arr::new();
+    if x <= y { let mut i = x; loop { let n = r.next; r.put(K::I(n), V::Int(i)); if i == y { break; } i += 1; } } else { let mut i = x; loop { let n = r.next; r.put(K::I(n), V::Int(i)); if i == y { break; } i -= 1; } }
+    V::Arr(Rc::new(r))
+}
+fn from_vec(v: Vec<V>) -> V { let mut r = Arr::new(); for x in v { let n = r.next; r.put(K::I(n), x); } V::Arr(Rc::new(r)) }
+pub fn b_keys(a: &[V]) -> V { let x = na(&a[0], "keys", 1); from_vec(x.keys.iter().map(key_val).collect()) }
+pub fn b_values(a: &[V]) -> V { let x = na(&a[0], "values", 1); from_vec(x.vals.clone()) }
+pub fn b_has_key(a: &[V]) -> V { let x = na(&a[0], "has_key", 1); V::Bool(x.map.contains_key(&norm_key(&a[1]))) }
+pub fn b_upper(a: &[V]) -> V { sv(ns(&a[0], "upper", 1).to_ascii_uppercase()) }
+pub fn b_lower(a: &[V]) -> V { sv(ns(&a[0], "lower", 1).to_ascii_lowercase()) }
+pub fn b_replace(a: &[V]) -> V {
+    let (st, x, y) = (ns(&a[0], "replace", 1), ns(&a[1], "replace", 2), ns(&a[2], "replace", 3));
+    if x.is_empty() { return a[0].clone(); }
+    let mut o = Vec::new(); let mut i = 0;
+    while let Some(p) = find(st, x, i) { o.extend_from_slice(&st[i..p]); o.extend_from_slice(y); i = p + x.len(); }
+    o.extend_from_slice(&st[i..]); sv(o)
+}
+fn chars_of(st: &[u8]) -> Vec<V> { let mut r = Vec::new(); let mut i = 0; while i < st.len() { let mut n = u8len(st[i]); if i + n > st.len() { n = st.len() - i; } r.push(sb(&st[i..i + n])); i += n; } r }
+pub fn b_split(a: &[V]) -> V {
+    let (st, x) = (ns(&a[0], "split", 1), ns(&a[1], "split", 2));
+    if x.is_empty() { return from_vec(chars_of(st)); }
+    let mut r = Vec::new(); let mut i = 0;
+    loop { match find(st, x, i) { Some(p) => { r.push(sb(&st[i..p])); i = p + x.len(); } None => { r.push(sb(&st[i..])); break; } } }
+    from_vec(r)
+}
+pub fn b_chars(a: &[V]) -> V { from_vec(chars_of(ns(&a[0], "chars", 1))) }
+fn pad(a: &[V], left: bool, f: &str) -> V {
+    let st = ns(&a[0], f, 1); let w = ni(&a[1], f, 2).max(0) as usize;
+    let pc: Vec<u8> = match a.get(2) { Some(V::Str(p)) if !p.is_empty() => { let n = u8len(p[0]).min(p.len()); p[..n].to_vec() } _ => vec![b\' \'] };
+    let l = st.iter().filter(|c| **c & 0xC0 != 0x80).count(); if l >= w { return a[0].clone(); }
+    let padding = pc.repeat(w - l); let mut o = Vec::new();
+    if left { o.extend_from_slice(&padding); o.extend_from_slice(st); } else { o.extend_from_slice(st); o.extend_from_slice(&padding); }
+    sv(o)
+}
+pub fn b_pad_left(a: &[V]) -> V { pad(a, true, "pad_left") } pub fn b_pad_right(a: &[V]) -> V { pad(a, false, "pad_right") }
+pub fn b_array_slice(a: &[V]) -> V {
+    let x = na(&a[0], "array_slice", 1); let len = x.keys.len() as i64; let mut st = ni(&a[1], "array_slice", 2);
+    if st < 0 { st = (len + st).max(0); } if st > len { st = len; }
+    let n = match a.get(2) { Some(V::Int(l)) => (*l).max(0), _ => len }; let end = (st + n).min(len);
+    from_vec(x.vals[st as usize..end as usize].to_vec())
+}
+pub fn b_reverse(a: &[V]) -> V {
+    match &a[0] {
+        V::Str(st) => { let mut c = chars_of(st); c.reverse(); let mut o = Vec::new(); for x in c { text_into(&x, &mut o, false); } sv(o) }
+        V::Arr(x) => { let mut v = x.vals.clone(); v.reverse(); from_vec(v) }
+        o => die(&format!("reverse: niedostępne dla {}", tn(o))),
+    }
+}
+pub fn b_sort(a: &[V]) -> V {
+    let x = na(&a[0], "sort", 1); let mut v = x.vals.clone();
+    // scalanie stabilne; błąd porównania propaguje się jako wyjątek
+    fn ms(v: Vec<V>) -> Vec<V> { if v.len() < 2 { return v; } let m = v.len() / 2; let r = ms(v[m..].to_vec()); let l = ms(v[..m].to_vec()); let (mut i, mut j) = (0, 0); let mut o = Vec::with_capacity(l.len() + r.len()); while i < l.len() && j < r.len() { if cmp(&r[j], &l[i]) < 0 { o.push(r[j].clone()); j += 1; } else { o.push(l[i].clone()); i += 1; } } o.extend_from_slice(&l[i..]); o.extend_from_slice(&r[j..]); o }
+    from_vec(ms(std::mem::take(&mut v)))
+}
+pub fn b_push(a: &[V]) -> V { na(&a[0], "push", 1); let mut r = a[0].clone(); set_path(&mut r, &[Push], a[1].clone()); r }
+pub fn b_dump(a: &[V]) -> V { let mut o = Vec::new(); text_into(&a[0], &mut o, true); o.push(b\'\\n\'); out(&o); V::Null }
+fn first(a: &[V], f: &str) -> Option<u8> { ns(&a[0], f, 1).first().copied() }
+pub fn b_is_digit(a: &[V]) -> V { V::Bool(first(a, "is_digit").map_or(false, |c| c.is_ascii_digit())) }
+pub fn b_is_alpha(a: &[V]) -> V { V::Bool(first(a, "is_alpha").map_or(false, |c| c.is_ascii_alphabetic() || c == b\'_\' || c >= 0x80)) }
+pub fn b_is_alnum(a: &[V]) -> V { V::Bool(first(a, "is_alnum").map_or(false, |c| c.is_ascii_alphanumeric() || c == b\'_\' || c >= 0x80)) }
+pub fn b_is_space(a: &[V]) -> V { V::Bool(first(a, "is_space").map_or(false, is_ws)) }
+pub fn b_is_hex_digit(a: &[V]) -> V { V::Bool(first(a, "is_hex_digit").map_or(false, |c| c.is_ascii_hexdigit())) }
+pub fn b_to_hex(a: &[V]) -> V { s(&format!("{:x}", ni(&a[0], "to_hex", 1) as u64)) }
+pub fn b_read_line(a: &[V]) -> V {
+    flush(); let mut o = Vec::new(); let mut any = false; let si = std::io::stdin(); let mut h = si.lock(); let mut b = [0u8; 1];
+    loop { match h.read(&mut b) { Ok(1) => { any = true; if b[0] == b\'\\n\' { break; } o.push(b[0]); } _ => break } }
+    if !any { return V::Null; } while o.last() == Some(&b\'\\r\') { o.pop(); } sv(o)
+}
+pub fn b_zs_obj_new(a: &[V]) -> V { V::Obj(Rc::new(ObjD { cls: ns(&a[0], "zs_obj_new", 1).clone(), f: RefCell::new(Arr::new()) })) }
+pub fn b_zs_obj_class(a: &[V]) -> V { match &a[0] { V::Obj(o) => V::Str(o.cls.clone()), _ => V::Null } }
+pub fn b_zs_obj_get(a: &[V]) -> V {
+    let name = String::from_utf8_lossy(ns(&a[1], "zs_obj_get", 2)).into_owned();
+    match &a[0] {
+        V::Obj(o) => match o.f.borrow().get(&norm_key(&a[1])) { Some(v) => v.clone(), None => die(&format!("obiekt klasy {} nie ma właściwości {}", String::from_utf8_lossy(&o.cls), name)) },
+        V::Null => die(&format!("dostęp do właściwości `{}` wartości null", name)),
+        o => die(&format!("dostęp do właściwości `{}` typu {}", name, tn(o))),
+    }
+}
+pub fn b_zs_obj_take(a: &[V]) -> V { let v = b_zs_obj_get(a); if let V::Obj(o) = &a[0] { o.f.borrow_mut().put(norm_key(&a[1]), V::Null); } v }
+pub fn b_zs_obj_set(a: &[V]) -> V { match &a[0] { V::Obj(o) => { o.f.borrow_mut().put(norm_key(&a[1]), a[2].clone()); a[2].clone() } o => die(&format!("zapis właściwości `{}` na wartości typu {}", String::from_utf8_lossy(ns(&a[1], "zs_obj_set", 2)), tn(o))) } }
+pub fn b_zs_obj_put(a: &[V]) -> V { b_zs_obj_set(a) }
+pub fn b_zs_no_method(a: &[V]) -> V { let n = String::from_utf8_lossy(ns(&a[1], "zs_no_method", 2)).into_owned(); match &a[0] { V::Obj(o) => die(&format!("klasa {} nie ma metody {}", String::from_utf8_lossy(&o.cls), n)), o => die(&format!("wywołanie metody `{}` na wartości typu {}", n, tn(o))) } }
+pub fn b_zs_no_class(a: &[V]) -> V { die(&format!("nieznana klasa {}", String::from_utf8_lossy(ns(&a[0], "zs_no_class", 1)))) }
+pub fn b_zs_mkfn(a: &[V]) -> V { V::Fn(Rc::new((a[0].clone(), a[1].clone()))) }
+pub fn b_zs_fn_id(a: &[V]) -> V { match &a[0] { V::Fn(f) => f.0.clone(), V::Str(_) => a[0].clone(), _ => V::Null } }
+pub fn b_zs_fn_cap(a: &[V]) -> V { match &a[0] { V::Fn(f) => f.1.clone(), _ => V::Null } }
+pub fn b_is_callable(a: &[V]) -> V { V::Bool(matches!(a[0], V::Fn(_))) }
+pub fn b_zs_sget(a: &[V]) -> V { STATICS.with(|s| s.borrow().get(&norm_key(&a[0])).cloned().unwrap_or(V::Null)) }
+pub fn b_zs_sset(a: &[V]) -> V { STATICS.with(|s| s.borrow_mut().put(norm_key(&a[0]), a[1].clone())); a[1].clone() }
+
+// ───── moduły ─────
+fn io_die(p: &[u8], e: &std::io::Error) -> ! {
+    let m = match e.kind() { std::io::ErrorKind::NotFound => "No such file or directory".to_string(), std::io::ErrorKind::PermissionDenied => "Permission denied".to_string(), std::io::ErrorKind::AlreadyExists => "File exists".to_string(), _ => { let t = e.to_string(); t.split(" (os error").next().unwrap_or("").to_string() } };
+    die(&format!("{}: {}", String::from_utf8_lossy(p), m))
+}
+fn path(v: &V, f: &str) -> std::path::PathBuf { use std::os::unix::ffi::OsStrExt; std::path::PathBuf::from(std::ffi::OsStr::from_bytes(ns(v, f, 1))) }
+fn assoc(p: Vec<(&str, V)>) -> V { let mut a = Arr::new(); for (k, v) in p { a.put(K::S(Rc::from(k.as_bytes())), v); } V::Arr(Rc::new(a)) }
+pub fn m_Math_sqrt(a: &[V]) -> V { V::Float(nf(&a[0], "Math.sqrt", 1).sqrt()) }
+pub fn m_Math_floor(a: &[V]) -> V { V::Int(nf(&a[0], "Math.floor", 1).floor() as i64) }
+pub fn m_Math_ceil(a: &[V]) -> V { V::Int(nf(&a[0], "Math.ceil", 1).ceil() as i64) }
+pub fn m_Math_round(a: &[V]) -> V { V::Int(nf(&a[0], "Math.round", 1).round() as i64) }
+pub fn m_Math_abs(a: &[V]) -> V { match &a[0] { V::Int(i) => V::Int(i.checked_abs().unwrap_or_else(|| die(OVF))), V::Float(f) => V::Float(f.abs()), o => die(&format!("Math.abs: {}", tn(o))) } }
+pub fn m_Math_pow(a: &[V]) -> V { pow(&a[0], &a[1]) }
+pub fn m_Math_min(a: &[V]) -> V { if cmp(&a[0], &a[1]) <= 0 { a[0].clone() } else { a[1].clone() } }
+pub fn m_Math_max(a: &[V]) -> V { if cmp(&a[0], &a[1]) <= 0 { a[1].clone() } else { a[0].clone() } }
+pub fn m_System_args(a: &[V]) -> V { ARGS.with(|x| from_vec(x.borrow().iter().map(|b| sb(b)).collect())) }
+pub fn m_System_env(a: &[V]) -> V { match std::env::var_os(String::from_utf8_lossy(ns(&a[0], "System.env", 1)).as_ref()) { Some(v) => { use std::os::unix::ffi::OsStrExt; sb(v.as_bytes()) } None => V::Null } }
+pub fn m_System_os(a: &[V]) -> V { s(std::env::consts::OS) }
+pub fn m_System_architecture(a: &[V]) -> V { s(match std::env::consts::ARCH { "x86_64" => "x86_64", "aarch64" => "aarch64", _ => "unknown" }) }
+pub fn m_System_time(a: &[V]) -> V { V::Float(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)) }
+pub fn m_System_cpuCount(a: &[V]) -> V { V::Int(std::thread::available_parallelism().map(|n| n.get() as i64).unwrap_or(1)) }
+pub fn m_System_version(a: &[V]) -> V { s("0.0.1") }
+pub fn m_System_dirname(a: &[V]) -> V {
+    let st = ns(&a[0], "System.dirname", 1); let mut i = st.len();
+    while i > 1 && st[i - 1] == b\'/\' { i -= 1; } while i > 0 && st[i - 1] != b\'/\' { i -= 1; } while i > 1 && st[i - 1] == b\'/\' { i -= 1; }
+    if i == 0 { s(".") } else if i == 1 && st[0] == b\'/\' { s("/") } else { sb(&st[..i]) }
+}
+fn is_file_p(p: &std::path::Path) -> bool { p.is_file() }
+fn with_ext(base: &std::path::Path) -> Option<std::path::PathBuf> { for e in [".zsharp", ".zs"] { let mut s = base.as_os_str().to_owned(); s.push(e); let p = std::path::PathBuf::from(s); if p.is_file() { return Some(p); } } None }
+fn manifest_member(toml: &std::path::Path, name: &str) -> Option<String> {
+    let t = std::fs::read_to_string(toml).ok()?;
+    for ln in t.lines() { let l = ln.trim_start(); if let Some(r) = l.strip_prefix(name) { let r = r.trim_start(); if let Some(r) = r.strip_prefix(\'=\') { let r = r.trim_start(); if let Some(r) = r.strip_prefix(\'"\') { if let Some(e) = r.find(\'"\') { return Some(r[..e].to_string()); } } } } }
+    None
+}
+pub fn m_System_resolveImport(a: &[V]) -> V {
+    let segs = na(&a[0], "System.resolveImport", 1); let dir = String::from_utf8_lossy(ns(&a[1], "System.resolveImport", 2)).into_owned();
+    let names: Vec<String> = segs.vals.iter().map(|v| String::from_utf8_lossy(&text(v)).into_owned()).collect(); if names.is_empty() { return V::Null; }
+    let ps = |p: &std::path::Path| -> V { s(&p.to_string_lossy()) };
+    if names[0] == "Workspace" && names.len() >= 2 {
+        let mut cur = dir.clone();
+        for up in 0..40 {
+            for sub in ["", "/Z-Sharp"] {
+                if let Some(mem) = manifest_member(std::path::Path::new(&format!("{}{}/Z#.toml", cur, sub)), &names[1]) {
+                    let mut base = std::path::PathBuf::from(format!("{}{}/{}", cur, sub, mem));
+                    if base.is_file() {
+                        for k in 2..names.len() { let d = base.parent().map(|p| p.to_path_buf()).unwrap_or_default(); match with_ext(&d.join(&names[k])) { Some(p) => base = p, None => return V::Null } }
+                        return ps(&base);
+                    }
+                }
+            }
+            match cur.rfind(\'/\') { Some(0) | None => { if cur != "/" && cur != "." { cur = ".".into(); } else { break; } if up > 0 && cur == "." { break; } } Some(i) => cur.truncate(i) }
+            if cur == "." && up > 0 { cur = std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(); }
+        }
+        return V::Null;
+    }
+    if names[0] == "Std" && names.len() == 2 {
+        let lo = names[1].to_lowercase();
+        if let Ok(e) = std::env::var("ZS_STD") { let p = std::path::PathBuf::from(format!("{}/{}.zsharp", e, lo)); if p.is_file() { return ps(&p); } }
+        if let Ok(e) = std::env::var("ZS_HOME") { let p = std::path::PathBuf::from(format!("{}/stdlib/{}.zsharp", e, lo)); if p.is_file() { return ps(&p); } }
+        return V::Null;
+    }
+    let mut dirs = vec![dir.clone(), std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()];
+    if let Ok(e) = std::env::var("ZS_PATH") { for t in e.split(\':\') { if !t.is_empty() { dirs.push(t.to_string()); } } }
+    for d in dirs { if let Some(p) = with_ext(&std::path::PathBuf::from(format!("{}/{}", d, names.join("/")))) { return ps(&p); } }
+    V::Null
+}
+pub fn m_System_setEnv(a: &[V]) -> V { std::env::set_var(String::from_utf8_lossy(ns(&a[0], "System.setEnv", 1)).as_ref(), String::from_utf8_lossy(&text(&a[1])).as_ref()); V::Null }
+pub fn m_System_unsetEnv(a: &[V]) -> V { std::env::remove_var(String::from_utf8_lossy(ns(&a[0], "System.unsetEnv", 1)).as_ref()); V::Null }
+pub fn m_System_environ(a: &[V]) -> V { let mut v: Vec<(String, String)> = std::env::vars().collect(); v.sort(); let mut r = Arr::new(); for (k, x) in v { r.put(K::S(Rc::from(k.as_bytes())), s(&x)); } V::Arr(Rc::new(r)) }
+pub fn m_System_cwd(a: &[V]) -> V { s(&std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()) }
+pub fn m_System_chdir(a: &[V]) -> V { if let Err(e) = std::env::set_current_dir(path(&a[0], "System.chdir")) { io_die(ns(&a[0], "", 1), &e); } V::Null }
+pub fn m_System_pid(a: &[V]) -> V { V::Int(std::process::id() as i64) }
+pub fn m_System_hostname(a: &[V]) -> V { s(std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim()) }
+pub fn m_System_bytes(a: &[V]) -> V { from_vec(ns(&a[0], "System.bytes", 1).iter().map(|b| V::Int(*b as i64)).collect()) }
+pub fn m_System_fromBytes(a: &[V]) -> V { let x = na(&a[0], "System.fromBytes", 1); lossy(&x.vals.iter().map(|v| if let V::Int(i) = v { *i as u8 } else { 0 }).collect::<Vec<u8>>()) }
+pub fn m_System_nowNanos(a: &[V]) -> V { V::Int(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as i64).unwrap_or(0)) }
+thread_local! { static T0: std::time::Instant = std::time::Instant::now(); }
+pub fn m_System_monotonic(a: &[V]) -> V { V::Int(T0.with(|t| t.elapsed().as_nanos() as i64) + 1_000_000_000) }
+pub fn m_System_sleep(a: &[V]) -> V { flush(); let m = ni(&a[0], "System.sleep", 1); if m > 0 { std::thread::sleep(std::time::Duration::from_millis(m as u64)); } V::Null }
+pub fn m_System_localOffset(a: &[V]) -> V { V::Int(0) }
+pub fn m_System_gc(a: &[V]) -> V { V::Null }
+pub fn m_System_gcStats(a: &[V]) -> V { arr_new() }
+pub fn m_File_read(a: &[V]) -> V { match std::fs::read(path(&a[0], "File.read")) { Ok(b) => sv(b), Err(e) => io_die(ns(&a[0], "", 1), &e) } }
+pub fn m_File_write(a: &[V]) -> V { if let Err(e) = std::fs::write(path(&a[0], "File.write"), text(&a[1])) { io_die(ns(&a[0], "", 1), &e); } V::Null }
+pub fn m_File_append(a: &[V]) -> V { let r = std::fs::OpenOptions::new().append(true).create(true).open(path(&a[0], "File.append")).and_then(|mut f| f.write_all(&text(&a[1]))); if let Err(e) = r { io_die(ns(&a[0], "", 1), &e); } V::Null }
+pub fn m_File_exists(a: &[V]) -> V { V::Bool(path(&a[0], "File.exists").is_file()) }
+pub fn m_File_delete(a: &[V]) -> V { if let Err(e) = std::fs::remove_file(path(&a[0], "File.delete")) { io_die(ns(&a[0], "", 1), &e); } V::Null }
+pub fn m_File_stat(a: &[V]) -> V {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::symlink_metadata(path(&a[0], "File.stat")) { Ok(m) => { let t = m.file_type(); assoc(vec![("kind", s(if t.is_symlink() { "link" } else if t.is_dir() { "dir" } else if t.is_file() { "file" } else { "other" })), ("size", V::Int(m.len() as i64)), ("mtime", V::Int(m.mtime())), ("mode", V::Int((m.mode() & 0o7777) as i64))]) } Err(_) => V::Null }
+}
+pub fn m_File_rename(a: &[V]) -> V { if let Err(e) = std::fs::rename(path(&a[0], "File.rename"), path(&a[1], "File.rename")) { io_die(ns(&a[0], "", 1), &e); } V::Null }
+pub fn m_File_realpath(a: &[V]) -> V { match std::fs::canonicalize(path(&a[0], "File.realpath")) { Ok(p) => s(&p.to_string_lossy()), Err(e) => io_die(ns(&a[0], "", 1), &e) } }
+pub fn m_File_chmod(a: &[V]) -> V { use std::os::unix::fs::PermissionsExt; if let Err(e) = std::fs::set_permissions(path(&a[0], "File.chmod"), std::fs::Permissions::from_mode(ni(&a[1], "File.chmod", 2) as u32)) { io_die(ns(&a[0], "", 1), &e); } V::Null }
+pub fn m_File_symlink(a: &[V]) -> V { if let Err(e) = std::os::unix::fs::symlink(path(&a[0], "File.symlink"), path(&a[1], "File.symlink")) { io_die(ns(&a[1], "", 1), &e); } V::Null }
+pub fn m_File_readlink(a: &[V]) -> V { match std::fs::read_link(path(&a[0], "File.readlink")) { Ok(p) => s(&p.to_string_lossy()), Err(e) => io_die(ns(&a[0], "", 1), &e) } }
+pub fn m_Directory_create(a: &[V]) -> V { if let Err(e) = std::fs::create_dir_all(path(&a[0], "Directory.create")) { io_die(ns(&a[0], "", 1), &e); } V::Null }
+pub fn m_Directory_exists(a: &[V]) -> V { V::Bool(path(&a[0], "Directory.exists").is_dir()) }
+pub fn m_Directory_list(a: &[V]) -> V {
+    use std::os::unix::ffi::OsStrExt;
+    match std::fs::read_dir(path(&a[0], "Directory.list")) { Ok(rd) => { let mut v: Vec<Vec<u8>> = rd.filter_map(|e| e.ok()).map(|e| e.file_name().as_bytes().to_vec()).collect(); v.sort(); from_vec(v.into_iter().map(sv).collect()) } Err(e) => io_die(ns(&a[0], "", 1), &e) }
+}
+pub fn m_Directory_remove(a: &[V]) -> V { if let Err(e) = std::fs::remove_dir(path(&a[0], "Directory.remove")) { io_die(ns(&a[0], "", 1), &e); } V::Null }
+fn cmd_of(a: &[V], f: &str) -> std::process::Command {
+    use std::os::unix::ffi::OsStrExt;
+    let mut c = std::process::Command::new(std::ffi::OsStr::from_bytes(ns(&a[0], f, 1)));
+    for v in &na(&a[1], f, 2).vals { c.arg(std::ffi::OsStr::from_bytes(&text(v))); } c
+}
+fn status_of(st: std::process::ExitStatus) -> i64 { st.code().map(|c| c as i64).unwrap_or(-1) }
+pub fn m_Process_run(a: &[V]) -> V {
+    flush(); let mut c = cmd_of(a, "Process.run");
+    match c.output() { Ok(o) => assoc(vec![("status", V::Int(status_of(o.status))), ("stdout", lossy(&o.stdout)), ("stderr", lossy(&o.stderr))]),
+        Err(_) => assoc(vec![("status", V::Int(127)), ("stdout", s("")), ("stderr", sv(format!("{}: No such file or directory\\n", String::from_utf8_lossy(ns(&a[0], "", 1))).into_bytes()))]) }
+}
+pub fn m_Process_exec(a: &[V]) -> V { flush(); let mut c = cmd_of(a, "Process.exec"); match c.status() { Ok(st) => V::Int(status_of(st)), Err(_) => V::Int(127) } }
+macro_rules! nosock { ($($n:ident),*) => { $(pub fn $n(a: &[V]) -> V { die("Socket: niedostępne w celu rust (użyj celu c / zsc)") })* } }
+nosock!(m_Socket_tcpConnect, m_Socket_tcpListen, m_Socket_accept, m_Socket_read, m_Socket_write, m_Socket_close, m_Socket_setTimeout, m_Socket_udpBind, m_Socket_sendTo, m_Socket_recvFrom, m_Socket_resolve, m_Socket_localAddr, m_Socket_peerAddr);
+
+// ───── program ─────
+pub struct ExitCode(pub i32);
+pub fn echo(a: &[V]) { let mut o = Vec::new(); for (i, v) in a.iter().enumerate() { if i > 0 { o.push(b\' \'); } text_into(v, &mut o, false); } o.push(b\'\\n\'); out(&o); }
+pub fn necho(a: &[V]) { let mut o = Vec::new(); for v in a { text_into(v, &mut o, false); } out(&o); }
+pub fn eecho(a: &[V]) { let mut o = Vec::new(); for (i, v) in a.iter().enumerate() { if i > 0 { o.push(b\' \'); } text_into(v, &mut o, false); } o.push(b\'\\n\'); err(&o); }
+pub fn exit(a: &[V]) -> V { flush(); std::panic::resume_unwind(Box::new(ExitCode(match a.get(0) { Some(V::Int(i)) => *i as i32, _ => 0 }))) }
+pub fn run(top: fn(), main: Option<fn() -> V>, calls_main: bool) {
+    use std::os::unix::ffi::OsStringExt;
+    std::panic::set_hook(Box::new(|_| {}));
+    let h = std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
+        ARGS.with(|x| *x.borrow_mut() = std::env::args_os().map(|a| a.into_vec()).collect());
+        let r = std::panic::catch_unwind(|| { top(); let mut rc = 0; if let (Some(m), false) = (main, calls_main) { if let V::Int(i) = m() { rc = i as i32; } } rc });
+        flush();
+        match r {
+            Ok(rc) => rc,
+            Err(p) => {
+                if let Some(c) = p.downcast_ref::<ExitCode>() { return c.0; }
+                if let Some(Pl(v)) = p.downcast_ref::<Pl>() {
+                    match v {
+                        V::Obj(o) => { let f = o.f.borrow(); let l = match f.get(&K::S(Rc::from(&b"line"[..]))) { Some(V::Int(i)) => *i, _ => 0 }; let m = f.get(&K::S(Rc::from(&b"message"[..]))).cloned().unwrap_or(V::Null); err(format!("Nieobsłużony wyjątek {}: {} (linia {})\\n", String::from_utf8_lossy(&o.cls), String::from_utf8_lossy(&text(&m)), l).as_bytes()); }
+                        V::Exc(e) => err(format!("Nieobsłużony wyjątek {}: {} (linia {})\\n", if e.kind != 0 { "Error" } else { "Exception" }, String::from_utf8_lossy(&text(&e.msg)), e.line.get()).as_bytes()),
+                        _ => {}
+                    }
+                } else { err(b"Nieobsluzony blad wewnetrzny\\n"); }
+                1
+            }
+        }
+    }).unwrap();
+    let rc = h.join().unwrap_or(1);
+    flush();
+    std::process::exit(rc);
+}
+}
+'; }
+    return null;
+}
+
+func cacheDir() {
+    $x = System.env("XDG_CACHE_HOME");
+    if ($x !== null && $x !== "") { return $x . "/z-sharp/zst-runtime"; }
+    $h = System.env("HOME");
+    if ($h !== null && $h !== "") { return $h . "/.cache/z-sharp/zst-runtime"; }
+    return (System.env("TMPDIR") ?? "/tmp") . "/z-sharp-cache/zst-runtime";
+}
+
+##
+ * Zapisuje wkompilowany plik runtime do cache i zwraca jego ścieżkę (albo null, gdy takiego pliku nie ma).
+##
+func materialize($name) {
+    $src = source($name);
+    if ($src === null) { return null; }
+    $dir = cacheDir();
+    $p = $dir . "/" . strlen($src) . "-" . $name;
+    if (File.exists($p)) { return $p; }
+    try {
+        $cur = starts_with($dir, "/") ? "" : ".";
+        foreach (split($dir, "/") as $part) {
+            if ($part === "") { continue; }
+            $cur = $cur . "/" . $part;
+            if (!Directory.exists($cur)) { Directory.create($cur); }
+        }
+        $tmp = $p . "." . System.pid() . ".tmp";
+        File.write($tmp, $src);
+        File.rename($tmp, $p);
+    } catch (Exception $e) { return null; }
+    return $p;
+}
