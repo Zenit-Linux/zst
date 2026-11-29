@@ -4,6 +4,8 @@ import Workspace.sema;
 import Workspace.ir;
 import Workspace.link;
 import Workspace.emit_c;
+import Workspace.rtroot;
+import embedded_zst;
 import transpile;
 import js;
 import php;
@@ -47,7 +49,7 @@ func zs_root($scriptDir) {
         if (File.exists($c . "/runtime/native/zs_rt.c")) { return $c; }
     }
     $f = System.resolveImport(["Workspace", "cli"], $scriptDir);
-    if ($f === null) { return null; }
+    if ($f === null) { return rtroot.root(); }       # brak Z-Sharp w systemie: wkompilowane źródła runtime
     return System.dirname(System.dirname($f));
 }
 
@@ -58,6 +60,15 @@ func abs_path($p) {
 
 # plik runtime: ZST_HOME/runtime, obok binarki (../runtime, ../share/zst/runtime), źródła zst
 func find_runtime($scriptDir, $name) {
+    # w repozytorium nagłówek C++ nazywa się zs_runtime.hlpp (zs_runtime.hpp też jest akceptowany)
+    if ($name === "zs_runtime.hpp") {
+        $p = find_runtime_exact($scriptDir, "zs_runtime.hpp");
+        return $p !== null ? $p : find_runtime_exact($scriptDir, "zs_runtime.hlpp");
+    }
+    return find_runtime_exact($scriptDir, $name);
+}
+
+func find_runtime_exact($scriptDir, $name) {
     $c = [];
     $e = System.env("ZST_HOME");
     if ($e !== null && $e !== "") { $c[] = $e . "/runtime/" . $name; }
@@ -67,10 +78,10 @@ func find_runtime($scriptDir, $name) {
     $c[] = $d . "/../share/z-sharp/zst/runtime/" . $name;
     $c[] = $d . "/runtime/" . $name;
     foreach ($c as $p) { if (File.exists($p)) { return $p; } }
-    return null;
+    return embedded_zst.materialize($name);      # wkompilowana kopia (zapis do cache)
 }
 
-func lower_ir($file, $src) {
+func lower_ir($file, $src, $allowExtern = false) {
     try { $ast = parser.parse($src); }
     catch (Exception $e) { eecho($file . ":" . $e->getMessage()); return 1; }
     $lk = link.link($ast, $file);
@@ -79,7 +90,7 @@ func lower_ir($file, $src) {
         eecho("zst: konstrukcje spoza zakresu celu (jawnie nieobsługiwane)");
         return 3;
     }
-    $res = ir.lower($lk["ast"]);
+    $res = ir.lower_ex($lk["ast"], $allowExtern);
     if (count($res["errors"]) > 0) {
         foreach ($res["errors"] as $e) { eecho($file . ":" . $e[0] . ": błąd [" . $e[1] . "]: " . $e[2]); }
         eecho("zst: konstrukcje spoza zakresu celu (jawnie nieobsługiwane)");
@@ -121,7 +132,7 @@ func main(): int {
         $text = $res["php"];
         if (has_key($fl, "--check")) { return 0; }
     } else {
-        $res = lower_ir($file, $src);
+        $res = lower_ir($file, $src, in_array($to, ["c", "cpp", "rust"]));
         if (!is_array($res)) { return $res; }
         if (has_key($fl, "--check")) { return 0; }
         try {
@@ -153,9 +164,16 @@ func main(): int {
             }
         } catch (Exception $e) { eecho("zst: " . $e->getMessage()); return 1; }
     }
-    if (has_key($fl, "--run")) { return run_output($to, $text, $out, $progArgs); }
+    if (has_key($fl, "--run")) { return run_output($to, $text, $out, $progArgs, $res["libs"] ?? []); }
     if ($out === null) { necho($text); } else { File.write($out, $text); }
     return 0;
+}
+
+func array_concat($a, $b) {
+    $o = [];
+    foreach ($a as $x) { $o[] = $x; }
+    foreach ($b as $x) { $o[] = $x; }
+    return $o;
 }
 
 func php_str($s): string {
@@ -172,10 +190,12 @@ func c_single_file($root, $prog): string {
     $c = File.read($root . "/runtime/native/zs_rt.c");
     $c = replace($c, "#include \"zs_native.h\"", "/* zs_native.h wklejony powyżej */");
     $prog = replace($prog, "#include \"zs_native.h\"", "/* zs_native.h wklejony powyżej */");
-    return "/* samodzielny plik C wygenerowany przez zst (cel c): cc -O2 -std=gnu11 plik.c -lm */\n" . $h . "\n/* ---- zs_rt.c ---- */\n" . $c . "\n/* ---- program ---- */\n" . $prog;
+    return "/* samodzielny plik C wygenerowany przez zst (cel c): cc -O2 -std=gnu11 plik.c -lm -ldl */\n" . $h . "\n/* ---- zs_rt.c ---- */\n" . $c . "\n/* ---- program ---- */\n" . $prog;
 }
 
-func run_output($to, $text, $out, $progArgs): int {
+func run_output($to, $text, $out, $progArgs, $libs = []): int {
+    $ll = [];
+    foreach ($libs as $lib) { if ($lib !== "c" && $lib !== "libc" && $lib !== "") { $ll[] = "-l" . $lib; } }
     $dir = System.env("TMPDIR") ?? "/tmp";
     $tdir = $dir . "/zst-run-" . System.pid() . "-" . System.nowNanos();
     Directory.create($tdir);
@@ -199,13 +219,13 @@ func run_output($to, $text, $out, $progArgs): int {
         else { $rc = Process.exec($exe, $progArgs); File.delete($exe); }
     } else if ($to === "cpp") {
         $exe = $base . ".bin";
-        $b = Process.run(System.env("CXX") ?? "c++", ["-std=c++17", "-O1", "-w", $path, "-o", $exe]);
+        $b = Process.run(System.env("CXX") ?? "c++", array_concat(["-std=c++17", "-O1", "-w", $path, "-o", $exe], $ll));
         if ($b["status"] !== 0) { eecho($b["stderr"]); $rc = 1; }
         else { $rc = Process.exec($exe, $progArgs); File.delete($exe); }
     } else {
         $exe = $base . ".bin";
         $cc = System.env("CC") ?? "cc";
-        $b = Process.run($cc, ["-O2", "-std=gnu11", "-w", $path, "-o", $exe, "-lm"]);
+        $b = Process.run($cc, array_concat(["-O2", "-std=gnu11", "-w", $path, "-o", $exe, "-lm", "-ldl"], $ll));
         if ($b["status"] !== 0) { eecho($b["stderr"]); $rc = 1; }
         else { $rc = Process.exec($exe, $progArgs); File.delete($exe); }
     }
