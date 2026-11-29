@@ -1,6 +1,6 @@
 [package]
 name = "zst"
-version = "0.0.1"
+version = "0.1.0"
 kind = "bin"
 entry = "src/main.zsharp"
 description = "Transpilator Z#"
