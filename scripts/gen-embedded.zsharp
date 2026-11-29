@@ -1,0 +1,55 @@
+#!/bin/bash
+# Generuje src/embedded_zst.zsharp: runtime celów zst (zs_runtime.js/.php/.rs/.hlpp) jako literały Z# wkompilowane w binarkę zst.
+# Użycie: scripts/gen-embedded.sh [--check]
+set -e
+HERE=$(cd "$(dirname "$0")/.." && pwd); OUT=$HERE/src/embedded_zst.zsharp; TMP=$(mktemp)
+lit() { printf "'"; sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g" "$1"; printf "'"; }
+{
+echo "namespace embedded_zst;"
+echo
+echo "##"
+echo " * WYGENEROWANE przez scripts/gen-embedded.sh — nie edytuj ręcznie. Runtime celów zst wkompilowany w binarkę."
+echo "##"
+echo
+echo "func source(\$name) {"
+for f in "$HERE"/runtime/*; do
+  printf '    if ($name === "%s") { return ' "$(basename "$f")"; lit "$f"; echo '; }'
+done
+echo "    return null;"
+echo "}"
+cat <<'Z'
+
+func cacheDir() {
+    $x = System.env("XDG_CACHE_HOME");
+    if ($x !== null && $x !== "") { return $x . "/z-sharp/zst-runtime"; }
+    $h = System.env("HOME");
+    if ($h !== null && $h !== "") { return $h . "/.cache/z-sharp/zst-runtime"; }
+    return (System.env("TMPDIR") ?? "/tmp") . "/z-sharp-cache/zst-runtime";
+}
+
+##
+ * Zapisuje wkompilowany plik runtime do cache i zwraca jego ścieżkę (albo null, gdy takiego pliku nie ma).
+##
+func materialize($name) {
+    $src = source($name);
+    if ($src === null) { return null; }
+    $dir = cacheDir();
+    $p = $dir . "/" . strlen($src) . "-" . $name;
+    if (File.exists($p)) { return $p; }
+    try {
+        $cur = starts_with($dir, "/") ? "" : ".";
+        foreach (split($dir, "/") as $part) {
+            if ($part === "") { continue; }
+            $cur = $cur . "/" . $part;
+            if (!Directory.exists($cur)) { Directory.create($cur); }
+        }
+        $tmp = $p . "." . System.pid() . ".tmp";
+        File.write($tmp, $src);
+        File.rename($tmp, $p);
+    } catch (Exception $e) { return null; }
+    return $p;
+}
+Z
+} > "$TMP"
+if [ "$1" = "--check" ]; then cmp -s "$TMP" "$OUT" && { echo "gen-embedded: aktualny"; rm -f "$TMP"; exit 0; }; echo "gen-embedded: src/embedded_zst.zsharp nieaktualny" >&2; rm -f "$TMP"; exit 1; fi
+mv "$TMP" "$OUT"; echo "gen-embedded: $OUT ($(wc -c < "$OUT") B)"
