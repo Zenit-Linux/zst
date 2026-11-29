@@ -443,6 +443,7 @@ class Flat {
                 $this->def($t, $this->rtOwnUser("f_" . $name, $ops));
                 return $t;
             }
+            if (has_key($this->ir["externs"] ?? [], $name)) { return $this->externCall($name, $exprs); }
             $ops = $this->exList($exprs);
             $t = $this->nt();
             if ($name === "echo" || $name === "necho" || $name === "eecho") {
@@ -463,6 +464,92 @@ class Flat {
         if ($m === "System" && $f === "exit") { $this->def($t, $this->slice("exit", $ops)); return $t; }
         $this->def($t, $this->slice("m_" . $m . "_" . $f, $ops));
         return $t;
+    }
+
+    # ── extern "lib" { ... } (cele cpp i rust): konwersje V <-> C jak w zzc/zsc ──
+    func externCall($name, $exprs) {
+        $x = $this->ir["externs"][$name];
+        $ops = $this->exList($exprs);
+        $t = $this->nt();
+        $q = "\"" . $name . "\"";
+        if ($this->R()) {
+            $pre = "";
+            $args = [];
+            $i = 0;
+            foreach ($ops as $op) {
+                $k = $i < count($x["params"]) ? $x["params"][$i] : "i";
+                if ($k === "s") { $pre .= "let a" . $i . " = zx_cs(&" . $op . ", " . $q . ", " . ($i + 1) . "); "; $args[] = "zx_p(&a" . $i . ")"; }
+                else { $args[] = "zx_" . $k . "(&" . $op . ", " . $q . ", " . ($i + 1) . ")"; }
+                $i++;
+            }
+            $call = "unsafe { zxf_" . $name . "(" . join($args, ", ") . ") }";
+            if ($x["ret"] === "s") { $rhs = "{ " . $pre . "let r = " . $call . "; zx_rs(r) }"; }
+            else if ($x["ret"] === "f") { $rhs = "{ " . $pre . "let r = " . $call . "; V::Float(r) }"; }
+            else if ($x["ret"] === "v") { $rhs = "{ " . $pre . $call . "; V::Null }"; }
+            else { $rhs = "{ " . $pre . "let r = " . $call . "; V::Int(r) }"; }
+            $this->def($t, $rhs);
+            return $t;
+        }
+        $args = [];
+        $i = 0;
+        foreach ($ops as $op) {
+            $k = $i < count($x["params"]) ? $x["params"][$i] : "i";
+            $args[] = "zx_" . $k . "(" . $op . ", " . $q . ", " . ($i + 1) . ")";
+            $i++;
+        }
+        $call = "zxf_" . $name . "(" . join($args, ", ") . ")";
+        if ($x["ret"] === "s") { $rhs = "zx_rs(" . $call . ")"; }
+        else if ($x["ret"] === "f") { $rhs = "zs::V(double(" . $call . "))"; }
+        else if ($x["ret"] === "v") { $rhs = "(" . $call . ", zs::V())"; }
+        else { $rhs = "zs::V(int64_t(" . $call . "))"; }
+        $this->def($t, $rhs);
+        return $t;
+    }
+
+    func externPre() {
+        $ir = $this->ir;
+        $o = [];
+        if (count($ir["extern_order"] ?? []) === 0) { return $o; }
+        if ($this->R()) {
+            $o[] = "use std::ffi::{CStr, CString};";
+            $o[] = "fn zx_cs(v: &V, f: &str, n: i32) -> Option<CString> { match v { V::Null => None, V::Str(b) => Some(CString::new(b.to_vec()).unwrap_or_else(|_| die(&format!(\"extern `{}`: argument {} zawiera NUL\", f, n)))), _ => die(&format!(\"extern `{}`: argument {} ma być napisem, jest {}\", f, n, tn(v))) } }";
+            $o[] = "fn zx_p(c: &Option<CString>) -> *const std::os::raw::c_char { match c { Some(c) => c.as_ptr(), None => std::ptr::null() } }";
+            $o[] = "fn zx_i(v: &V, f: &str, n: i32) -> i64 { match v { V::Int(i) => *i, V::Bool(b) => *b as i64, V::Null => 0, V::Float(x) => *x as i64, _ => die(&format!(\"extern `{}`: argument {} ma być liczbą, jest {}\", f, n, tn(v))) } }";
+            $o[] = "fn zx_f(v: &V, f: &str, n: i32) -> f64 { match v { V::Float(x) => *x, V::Int(i) => *i as f64, V::Bool(b) => *b as i64 as f64, V::Null => 0.0, _ => die(&format!(\"extern `{}`: argument {} ma być liczbą, jest {}\", f, n, tn(v))) } }";
+            $o[] = "fn zx_rs(p: *const std::os::raw::c_char) -> V { if p.is_null() { V::Null } else { s(&unsafe { CStr::from_ptr(p) }.to_string_lossy()) } }";
+            $ct = ["i" => "i64", "f" => "f64", "s" => "*const std::os::raw::c_char"];
+            foreach ($ir["libs"] as $lib) {
+                $fl = [];
+                foreach ($ir["extern_order"] as $name) {
+                    $x = $ir["externs"][$name];
+                    if ($x["lib"] !== $lib) { continue; }
+                    $ps = [];
+                    $j = 0;
+                    foreach ($x["params"] as $k) { $ps[] = "a" . $j . ": " . $ct[$k]; $j++; }
+                    if ($x["variadic"]) { $ps[] = "..."; }
+                    $fl[] = "    #[link_name = \"" . $name . "\"] fn zxf_" . $name . "(" . join($ps, ", ") . ")" . ($x["ret"] === "v" ? "" : " -> " . $ct[$x["ret"]]) . ";";
+                }
+                if (count($fl) === 0) { continue; }
+                $o[] = ($lib === "c" || $lib === "libc" || $lib === "" ? "" : "#[link(name = \"" . $lib . "\")] ") . "extern \"C\" {";
+                foreach ($fl as $l) { $o[] = $l; }
+                $o[] = "}";
+            }
+            return $o;
+        }
+        $o[] = "static const char* zx_s(const zs::V& v, const char* f, int n) { if (v.t == zs::T::Null) return nullptr; if (v.t == zs::T::Str) return zs::S(v).c_str(); zs::die(std::string(\"extern `\") + f + \"`: argument \" + std::to_string(n) + \" ma być napisem, jest \" + zs::tn(v)); }";
+        $o[] = "static int64_t zx_i(const zs::V& v, const char* f, int n) { if (v.t == zs::T::Int) return v.i; if (v.t == zs::T::Bool) return v.b ? 1 : 0; if (v.t == zs::T::Null) return 0; if (v.t == zs::T::Float) return (int64_t)v.f; zs::die(std::string(\"extern `\") + f + \"`: argument \" + std::to_string(n) + \" ma być liczbą, jest \" + zs::tn(v)); }";
+        $o[] = "static double zx_f(const zs::V& v, const char* f, int n) { if (v.t == zs::T::Float) return v.f; if (v.t == zs::T::Int) return (double)v.i; if (v.t == zs::T::Bool) return v.b ? 1.0 : 0.0; if (v.t == zs::T::Null) return 0.0; zs::die(std::string(\"extern `\") + f + \"`: argument \" + std::to_string(n) + \" ma być liczbą, jest \" + zs::tn(v)); }";
+        $o[] = "static zs::V zx_rs(const char* p) { return p ? zs::mkstr(std::string(p)) : zs::V(); }";
+        $ct = ["i" => "int64_t", "f" => "double", "s" => "const char*", "v" => "void"];
+        foreach ($ir["extern_order"] as $name) {
+            $x = $ir["externs"][$name];
+            $ps = [];
+            foreach ($x["params"] as $k) { $ps[] = $ct[$k]; }
+            if ($x["variadic"] && count($ps) > 0) { $ps[] = "..."; }
+            $pl = ($x["variadic"] && count($ps) === 0) ? "" : (count($ps) > 0 ? join($ps, ", ") : "void");
+            $o[] = "extern \"C\" " . $ct[$x["ret"]] . " zxf_" . $name . "(" . $pl . ") __asm__(\"" . $name . "\");";
+        }
+        return $o;
     }
 
     func rtOwnUser($name, $ops) {
@@ -850,9 +937,11 @@ class Flat {
             $head[] = "#[allow(unused_mut, unused_variables, unused_assignments, unreachable_code, non_snake_case, unused_parens)]";
             $head[] = "mod prog {";
             $head[] = "use super::z::*;";
+            foreach ($this->externPre() as $l) { $head[] = $l; }
         } else {
             $head[] = "// wygenerowane przez zst (cel cpp) — nie edytuj; kompilacja: c++ -std=c++17 -O2 plik.cpp";
             $head[] = $runtime;
+            foreach ($this->externPre() as $l) { $head[] = $l; }
             foreach ($this->protos() as $p) { $head[] = $p; }
         }
         foreach ($ir["order"] as $name) { $this->funcDef($name); }
