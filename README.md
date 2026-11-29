@@ -23,3 +23,5 @@ Weryfikacja: `tests/run.sh` (konformancja każdego celu) oraz samohosting — `z
 kompiluje samego siebie do identycznego LLVM IR.
 Ograniczenia: `Socket.*` tylko w celu `c`; w js int64 powyżej 2^53 jest reprezentowany przez BigInt (wolniej); kompilacja dużych
 programów w rust/cpp jest wolna. Kody wyjścia: 0 ok · 1 błąd · 2 użycie · 3 konstrukcja nieobsługiwana w celu.
+
+Od tej wersji: `extern` w celach c, cpp, rust (js/php: jawny błąd), `using`, `await`, zagnieżdżone `func`.
