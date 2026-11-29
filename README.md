@@ -25,3 +25,5 @@ Ograniczenia: `Socket.*` tylko w celu `c`; w js int64 powyżej 2^53 jest repreze
 programów w rust/cpp jest wolna. Kody wyjścia: 0 ok · 1 błąd · 2 użycie · 3 konstrukcja nieobsługiwana w celu.
 
 Od tej wersji: `extern` w celach c, cpp, rust (js/php: jawny błąd), `using`, `await`, zagnieżdżone `func`.
+
+**Runtime wlinkowany w binarkę.** Wybór runtime przez wspólne `rtroot.resolve` (Z-Sharp): `ZS_HOME` → `share/z-sharp` obok binarki → kopia wkompilowana w binarkę → `Workspace`; każdy kandydat jest walidowany, więc błędny `ZS_HOME` nie psuje budowy.
