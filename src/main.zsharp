@@ -41,16 +41,8 @@ func usage(): void {
 }
 
 func zs_root($scriptDir) {
-    $env = System.env("ZS_HOME");
-    if ($env !== null && $env !== "") { return $env; }
-    $d = $scriptDir;
-    if (!starts_with($d, "/")) { $d = (System.env("PWD") ?? ".") . "/" . $d; }
-    foreach ([$d . "/../share/z-sharp", $d . "/share/z-sharp"] as $c) {
-        if (File.exists($c . "/runtime/native/zs_rt.c")) { return $c; }
-    }
-    $f = System.resolveImport(["Workspace", "cli"], $scriptDir);
-    if ($f === null) { return rtroot.root(); }       # brak Z-Sharp w systemie: wkompilowane źródła runtime
-    return System.dirname(System.dirname($f));
+    # kolejność i walidacja kandydatów: rtroot.resolve (ZS_HOME -> share -> kopia wlinkowana w binarkę -> Workspace)
+    return rtroot.resolve($scriptDir);
 }
 
 func abs_path($p) {
