@@ -316,6 +316,7 @@ function z_b_zs_obj_get($o, $name) {
     if (!array_key_exists(z_k($name), $o->f)) z_die("obiekt klasy " . $o->cls . " nie ma właściwości $name");
     return $o->f[z_k($name)];
 }
+function z_b_zs_obj_peek($o, $name) { return z_b_zs_obj_get($o, $name); }
 function z_b_zs_obj_take($o, $name) { $v = z_b_zs_obj_get($o, $name); $o->f[z_k($name)] = null; return $v; }
 function z_b_zs_obj_set($o, $name, $v) { if (!($o instanceof ZObj)) z_die("zapis właściwości `$name` na wartości typu " . z_tn($o)); $o->f[z_k($name)] = $v; return $v; }
 function z_b_zs_obj_put($o, $name, $v) { $o->f[z_k($name)] = $v; return $v; }
@@ -332,7 +333,7 @@ function z_b_zs_sset($name, $v) { $GLOBALS['z_statics'][z_k($name)] = $v; return
 // ───── moduły ─────
 function z_iodie($p, $what = null) { $e = $GLOBALS['z_lasterr'] ?? null; $m = $what ?? ($e ? preg_replace('/^.*: /', '', $e) : "błąd wejścia/wyjścia"); z_die("$p: $m"); }
 function z_isfile($p) { return is_file($p); }
-function z_withext($base) { foreach ([".zsharp", ".zs"] as $e) if (is_file($base . $e)) return $base . $e; return null; }
+function z_withext($base) { foreach ([".zsharp"] as $e) if (is_file($base . $e)) return $base . $e; return null; }
 function z_manifest_member($toml, $name) {
     $t = @file_get_contents($toml); if ($t === false) return null;
     foreach (explode("\n", $t) as $ln) if (preg_match('/^[ \t]*([A-Za-z0-9_]+)[ \t]*=[ \t]*"([^"]*)"/', $ln, $m) && $m[1] === $name) return $m[2];
@@ -422,10 +423,13 @@ function z_m_System_bytes($s) { return array_values(unpack("C*", z_ns($s, "Syste
 function z_m_System_fromBytes($a) { $s = ""; foreach (z_na($a, "System.fromBytes", 1) as $b) $s .= chr($b & 255); return z_lossy($s); }
 function z_m_System_nowNanos() { return (int)(microtime(true) * 1e6) * 1000; }
 function z_m_System_monotonic() { static $t0 = null; $n = hrtime(true); if ($t0 === null) $t0 = $n; return $n - $t0 + 1000000000; }
+function z_m_System_stdinRead($n) { $m = z_ni($n, "System.stdinRead", 1); if ($m <= 0) return ""; if ($m > (1 << 24)) $m = 1 << 24; $r = fread(STDIN, $m); return $r === false ? "" : $r; }
 function z_m_System_sleep($ms) { $m = z_ni($ms, "System.sleep", 1); if ($m > 0) usleep($m * 1000); return null; }
 function z_m_System_localOffset($t) { return (new DateTime("@" . z_ni($t, "System.localOffset", 1)))->setTimezone(new DateTimeZone(date_default_timezone_get()))->getOffset(); }
 function z_m_System_gc() { return null; }
 function z_m_System_gcStats() { return []; }
+function z_m_File_readBytes($p) { $d = @file_get_contents(z_ns($p, "File.readBytes", 1)); if ($d === false) z_iodie($p); return array_values(unpack("C*", $d) ?: []); }
+function z_m_File_writeBytes($p, $a) { $s = ""; foreach (z_na($a, "File.writeBytes", 2) as $b) $s .= chr($b & 255); if (@file_put_contents(z_ns($p, "File.writeBytes", 1), $s) === false) z_iodie($p); return null; }
 function z_m_File_read($p) { $d = @file_get_contents(z_ns($p, "File.read", 1)); if ($d === false) z_iodie($p); return $d; }
 function z_m_File_write($p, $d) { if (@file_put_contents(z_ns($p, "File.write", 1), z_text($d)) === false) z_iodie($p); return null; }
 function z_m_File_append($p, $d) { if (@file_put_contents(z_ns($p, "File.append", 1), z_text($d), FILE_APPEND) === false) z_iodie($p); return null; }
