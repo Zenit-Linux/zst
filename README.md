@@ -1,6 +1,6 @@
 # zst — transpilator Z#
 
-`zst --to <cel> [-o plik] [--no-bundle] [--run] [--check] prog.zs [-- argumenty]`
+`zst --to <cel> [-o plik] [--no-bundle] [--run] [--check] prog.zsharp [-- argumenty]`
 
 | cel | wynik | wymaga do uruchomienia |
 |---|---|---|
@@ -16,7 +16,7 @@ Cele `js/php/cpp/rust` mają własne runtimes w `runtime/` (`zs_runtime.{js,php,
 int64 z błędem przepełnienia, napisy bajtowe UTF-8, tablice z kopiowaniem przy zapisie, wyjątki, moduły `Math/System/File/Directory/Process`.
 Cele `cpp` i `rust` korzystają ze wspólnego emitera spłaszczającego (`src/flat.zsharp`).
 
-Przykłady: `zst --to js prog.zs --run` · `zst --to rust prog.zs -o prog.rs && rustc -O --edition 2021 prog.rs`.
+Przykłady: `zst --to js prog.zsharp --run` · `zst --to rust prog.zsharp -o prog.rs && rustc -O --edition 2021 prog.rs`.
 Runtime znajdowany jest przez `ZST_HOME/runtime`, `<bin>/../runtime`, `<bin>/../share/z-sharp/zst/runtime`.
 
 Weryfikacja: `tests/run.sh` (konformancja każdego celu) oraz samohosting — `zsc` przetranspilowany przez każdy cel
