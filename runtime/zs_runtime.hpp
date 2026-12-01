@@ -15,6 +15,7 @@
 #include <fstream>
 #include <sstream>
 #include <map>
+#include <cerrno>
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -379,6 +380,7 @@ inline V b_zs_obj_get(const V& o, const V& name) {
     if (o.t != T::Obj) { if (o.t == T::Null) die("dostęp do właściwości `" + n + "` wartości null"); die("dostęp do właściwości `" + n + "` typu " + tn(o)); }
     Obj* x = static_cast<Obj*>(o.p.get()); V* e = x->f.find(norm_key(name)); if (!e) die("obiekt klasy " + x->cls + " nie ma właściwości " + n); return *e;
 }
+inline V b_zs_obj_peek(const V& o, const V& name) { return b_zs_obj_get(o, name); }
 inline V b_zs_obj_take(const V& o, const V& name) { V v = b_zs_obj_get(o, name); static_cast<Obj*>(o.p.get())->f.put(norm_key(name), V()); return v; }
 inline V b_zs_obj_set(const V& o, const V& name, const V& v) { if (o.t != T::Obj) die("zapis właściwości `" + ns(name, "zs_obj_set", 2) + "` na wartości typu " + tn(o)); static_cast<Obj*>(o.p.get())->f.put(norm_key(name), v); return v; }
 inline V b_zs_obj_put(const V& o, const V& name, const V& v) { return b_zs_obj_set(o, name, v); }
@@ -432,7 +434,7 @@ inline bool manifest_member(const std::string& toml, const std::string& name, st
     }
     return false;
 }
-inline bool with_ext(const std::string& base, std::string& out) { for (const char* e : {".zsharp", ".zs"}) { std::string c = base + e; if (is_file_p(c)) { out = c; return true; } } return false; }
+inline bool with_ext(const std::string& base, std::string& out) { for (const char* e : {".zsharp"}) { std::string c = base + e; if (is_file_p(c)) { out = c; return true; } } return false; }
 inline std::string dirn(const std::string& p) { size_t s = p.rfind('/'); return s == std::string::npos ? "." : p.substr(0, s); }
 inline V m_System_resolveImport(const V& segs, const V& dir) {
     Arr& sa = na(segs, "System.resolveImport", 1); std::string here = ns(dir, "System.resolveImport", 2); std::vector<std::string> names; for (auto& v : sa.vals) names.push_back(text(v));
@@ -475,9 +477,12 @@ inline V m_System_bytes(const V& s) { std::vector<V> r; for (unsigned char c : n
 inline V m_System_fromBytes(const V& a) { std::string o; for (auto& v : na(a, "System.fromBytes", 1).vals) o += (char)(v.t == T::Int ? v.i : 0); return mkstr(lossy_s(o)); }
 inline V m_System_nowNanos() { return V((int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count()); }
 inline V m_System_monotonic() { static auto t0 = std::chrono::steady_clock::now(); return V((int64_t)(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count() + 1000000000LL)); }
+inline V m_System_stdinRead(const V& n) { flush(); int64_t m = ni(n, "System.stdinRead", 1); if (m <= 0) return mkstr(""); if (m > (1 << 24)) m = 1 << 24; std::string b((size_t)m, '\0'); ssize_t r; do { r = read(0, &b[0], (size_t)m); } while (r < 0 && errno == EINTR); b.resize(r > 0 ? (size_t)r : 0); return mkstr(b); }
 inline V m_System_sleep(const V& ms) { flush(); int64_t m = ni(ms, "System.sleep", 1); if (m > 0) std::this_thread::sleep_for(std::chrono::milliseconds(m)); return V(); }
 inline V m_System_localOffset(const V& t) { time_t x = (time_t)ni(t, "System.localOffset", 1); struct tm tm; memset(&tm, 0, sizeof tm); localtime_r(&x, &tm); return V((int64_t)tm.tm_gmtoff); }
 inline V m_System_gc() { return V(); } inline V m_System_gcStats() { return arr_new(); }
+inline V m_File_readBytes(const V& p) { std::ifstream f(ns(p, "File.readBytes", 1), std::ios::binary); if (!f) io_die(S(p), errno ? errno : ENOENT); std::vector<V> r; char c; while (f.get(c)) r.push_back(V((int64_t)(unsigned char)c)); return from_vec(r); }
+inline V m_File_writeBytes(const V& p, const V& a) { std::ofstream f(ns(p, "File.writeBytes", 1), std::ios::binary | std::ios::trunc); if (!f) io_die(S(p), errno); for (auto& v : na(a, "File.writeBytes", 2).vals) f.put((char)(v.t == T::Int ? v.i : 0)); return V(); }
 inline V m_File_read(const V& p) { std::ifstream f(ns(p, "File.read", 1), std::ios::binary); if (!f) io_die(S(p), errno ? errno : ENOENT); std::stringstream ss; ss << f.rdbuf(); return mkstr(ss.str()); }
 inline V file_put(const V& p, const V& d, bool app, const char* fn) { std::ofstream f(ns(p, fn, 1), std::ios::binary | (app ? std::ios::app : std::ios::trunc)); if (!f) io_die(S(p), errno ? errno : ENOENT); std::string t = text(d); f.write(t.data(), (std::streamsize)t.size()); return V(); }
 inline V m_File_write(const V& p, const V& d) { return file_put(p, d, false, "File.write"); }
