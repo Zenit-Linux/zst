@@ -387,6 +387,7 @@ pub fn b_zs_obj_get(a: &[V]) -> V {
         o => die(&format!("dostęp do właściwości `{}` typu {}", name, tn(o))),
     }
 }
+pub fn b_zs_obj_peek(a: &[V]) -> V { b_zs_obj_get(a) }
 pub fn b_zs_obj_take(a: &[V]) -> V { let v = b_zs_obj_get(a); if let V::Obj(o) = &a[0] { o.f.borrow_mut().put(norm_key(&a[1]), V::Null); } v }
 pub fn b_zs_obj_set(a: &[V]) -> V { match &a[0] { V::Obj(o) => { o.f.borrow_mut().put(norm_key(&a[1]), a[2].clone()); a[2].clone() } o => die(&format!("zapis właściwości `{}` na wartości typu {}", String::from_utf8_lossy(ns(&a[1], "zs_obj_set", 2)), tn(o))) } }
 pub fn b_zs_obj_put(a: &[V]) -> V { b_zs_obj_set(a) }
@@ -427,7 +428,7 @@ pub fn m_System_dirname(a: &[V]) -> V {
     if i == 0 { s(".") } else if i == 1 && st[0] == b'/' { s("/") } else { sb(&st[..i]) }
 }
 fn is_file_p(p: &std::path::Path) -> bool { p.is_file() }
-fn with_ext(base: &std::path::Path) -> Option<std::path::PathBuf> { for e in [".zsharp", ".zs"] { let mut s = base.as_os_str().to_owned(); s.push(e); let p = std::path::PathBuf::from(s); if p.is_file() { return Some(p); } } None }
+fn with_ext(base: &std::path::Path) -> Option<std::path::PathBuf> { for e in [".zsharp"] { let mut s = base.as_os_str().to_owned(); s.push(e); let p = std::path::PathBuf::from(s); if p.is_file() { return Some(p); } } None }
 fn manifest_member(toml: &std::path::Path, name: &str) -> Option<String> {
     let t = std::fs::read_to_string(toml).ok()?;
     for ln in t.lines() { let l = ln.trim_start(); if let Some(r) = l.strip_prefix(name) { let r = r.trim_start(); if let Some(r) = r.strip_prefix('=') { let r = r.trim_start(); if let Some(r) = r.strip_prefix('"') { if let Some(e) = r.find('"') { return Some(r[..e].to_string()); } } } } }
@@ -477,10 +478,13 @@ pub fn m_System_fromBytes(a: &[V]) -> V { let x = na(&a[0], "System.fromBytes", 
 pub fn m_System_nowNanos(a: &[V]) -> V { V::Int(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as i64).unwrap_or(0)) }
 thread_local! { static T0: std::time::Instant = std::time::Instant::now(); }
 pub fn m_System_monotonic(a: &[V]) -> V { V::Int(T0.with(|t| t.elapsed().as_nanos() as i64) + 1_000_000_000) }
+pub fn m_System_stdinRead(a: &[V]) -> V { flush(); let m = ni(&a[0], "System.stdinRead", 1); if m <= 0 { return s(""); } let m = std::cmp::min(m, 1 << 24) as usize; let mut b = vec![0u8; m]; let si = std::io::stdin(); let mut h = si.lock(); let r = loop { match h.read(&mut b) { Ok(n) => break n, Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue, Err(_) => break 0 } }; b.truncate(r); sv(b) }
 pub fn m_System_sleep(a: &[V]) -> V { flush(); let m = ni(&a[0], "System.sleep", 1); if m > 0 { std::thread::sleep(std::time::Duration::from_millis(m as u64)); } V::Null }
 pub fn m_System_localOffset(a: &[V]) -> V { V::Int(0) }
 pub fn m_System_gc(a: &[V]) -> V { V::Null }
 pub fn m_System_gcStats(a: &[V]) -> V { arr_new() }
+pub fn m_File_readBytes(a: &[V]) -> V { match std::fs::read(path(&a[0], "File.readBytes")) { Ok(b) => from_vec(b.iter().map(|x| V::Int(*x as i64)).collect()), Err(e) => io_die(ns(&a[0], "", 1), &e) } }
+pub fn m_File_writeBytes(a: &[V]) -> V { let x = na(&a[1], "File.writeBytes", 2); let b: Vec<u8> = x.vals.iter().map(|v| if let V::Int(i) = v { *i as u8 } else { 0 }).collect(); if let Err(e) = std::fs::write(path(&a[0], "File.writeBytes"), b) { io_die(ns(&a[0], "", 1), &e); } V::Null }
 pub fn m_File_read(a: &[V]) -> V { match std::fs::read(path(&a[0], "File.read")) { Ok(b) => sv(b), Err(e) => io_die(ns(&a[0], "", 1), &e) } }
 pub fn m_File_write(a: &[V]) -> V { if let Err(e) = std::fs::write(path(&a[0], "File.write"), text(&a[1])) { io_die(ns(&a[0], "", 1), &e); } V::Null }
 pub fn m_File_append(a: &[V]) -> V { let r = std::fs::OpenOptions::new().append(true).create(true).open(path(&a[0], "File.append")).and_then(|mut f| f.write_all(&text(&a[1]))); if let Err(e) = r { io_die(ns(&a[0], "", 1), &e); } V::Null }
