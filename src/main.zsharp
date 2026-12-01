@@ -24,7 +24,7 @@ func targets() { return ["js", "php", "c", "rust", "cpp", "php-src"]; }
 
 func usage(): void {
     echo "zst — transpilator Z# (pełny język przez linker modułów + IR)";
-    echo "użycie: zst --to <cel> [-o <wyjście>] [--no-bundle] [--run] [--check] <plik.zs> [-- argumenty programu]";
+    echo "użycie: zst --to <cel> [-o <wyjście>] [--no-bundle] [--run] [--check] <plik.zsharp> [-- argumenty programu]";
     echo "  cele:";
     echo "    js       Node >= 16, jeden plik (runtime wklejony; --no-bundle: require runtime/zs_runtime.js)";
     echo "    php      PHP >= 8.1, jeden plik (runtime wklejony; --no-bundle: require_once runtime/zs_runtime.php)";
