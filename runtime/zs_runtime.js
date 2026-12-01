@@ -403,6 +403,7 @@ const B = {
     const i = o.f.map.get(mk(name)); if (i === undefined) die("obiekt klasy " + o.cls + " nie ma właściwości " + name);
     return dup(o.f.vals[i]);
   },
+  zs_obj_peek(o, name) { return B.zs_obj_get(o, name); },
   zs_obj_take(o, name) { const v = B.zs_obj_get(o, name); const i = o.f.map.get(mk(name)); if (v instanceof ZArr) v.rc--; o.f.vals[i] = null; return v; },
   zs_obj_set(o, name, v) { if (!(o instanceof ZObj)) die("zapis właściwości `" + name + "` na wartości typu " + tn(o)); put(o.f, name, dup(v)); return v; },
   zs_obj_put(o, name, v) { put(o.f, name, v); return v; },
@@ -424,7 +425,7 @@ function dirnameZ(s) {
   let i = s.length; while (i > 1 && s[i - 1] === "/") i--; while (i > 0 && s[i - 1] !== "/") i--; while (i > 1 && s[i - 1] === "/") i--;
   if (i === 0) return "."; if (i === 1 && s[0] === "/") return "/"; return s.slice(0, i);
 }
-function withExt(base) { for (const e of [".zsharp", ".zs"]) if (isFileP(base + e)) return base + e; return null; }
+function withExt(base) { for (const e of [".zsharp"]) if (isFileP(base + e)) return base + e; return null; }
 function manifestMember(toml, name) {
   let t; try { t = fs.readFileSync(toml, "utf8"); } catch (e) { return null; }
   for (const ln of t.split("\n")) { const m = ln.match(/^[ \t]*([A-Za-z0-9_]+)[ \t]*=[ \t]*"([^"]*)"/); if (m && m[1] === name) return m[2]; }
@@ -494,11 +495,14 @@ const M = {
     bytes: s => { const r = new ZArr(); for (const b of toB(needS(s, "System.bytes", 1))) apush(r, b); return r; },
     fromBytes: a => fromB(Buffer.from(needA(a, "System.fromBytes", 1).vals.map(v => Number(v) & 255))),
     nowNanos: () => normI(BigInt(Date.now()) * 1000000n), monotonic: () => normI(process.hrtime.bigint() - t0 + 1000000000n),
+    stdinRead: n => { flush(); const m = Math.min(Number(needI(n, "System.stdinRead", 1)), 1 << 24); if (m <= 0) return ""; const buf = Buffer.alloc(m); let r = 0; for (;;) { try { r = fs.readSync(0, buf, 0, m, null); break; } catch (e) { if (e.code === "EAGAIN") continue; if (e.code === "EOF") { r = 0; break; } throw e; } } return fromB(buf.subarray(0, r)); },
     sleep: ms => { flush(); const m = Number(needI(ms, "System.sleep", 1)); if (m > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, m); return null; },
     localOffset: t => -new Date(Number(needI(t, "System.localOffset", 1)) * 1000).getTimezoneOffset() * 60,
     gc: () => null, gcStats: () => new ZArr(),
   },
   File: {
+    readBytes: p => { try { const r = new ZArr(); for (const b of fs.readFileSync(needS(p, "File.readBytes", 1))) apush(r, b); return r; } catch (e) { ioDie(p, e); } },
+    writeBytes: (p, a) => { needS(p, "File.writeBytes", 1); try { fs.writeFileSync(p, Buffer.from(needA(a, "File.writeBytes", 2).vals.map(v => Number(v) & 255))); } catch (e) { ioDie(p, e); } return null; },
     read: p => { try { return fromB(fs.readFileSync(needS(p, "File.read", 1))); } catch (e) { ioDie(p, e); } },
     write: (p, d) => { needS(p, "File.write", 1); try { fs.writeFileSync(p, text(d)); } catch (e) { ioDie(p, e); } return null; },
     append: (p, d) => { needS(p, "File.append", 1); try { fs.appendFileSync(p, text(d)); } catch (e) { ioDie(p, e); } return null; },
