@@ -18,7 +18,7 @@ import flat;
  *   c              : samodzielny plik C11 (podzbiór natywny; runtime wklejony), kompilacja: cc -O2 plik.c -lm
 ##
 
-func version(): string { return "zst 0.2.0"; }
+func version(): string { return "zst 0.1.0"; }
 
 func targets() { return ["js", "php", "c", "rust", "cpp", "php-src"]; }
 
