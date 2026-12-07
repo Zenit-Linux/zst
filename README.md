@@ -1,5 +1,7 @@
 # zst — transpilator Z#
 
+**Wersja 0.1.0** (numeracja: `Z-Sharp/docs/VERSIONING.md`).
+
 `zst --to <cel> [-o plik] [--no-bundle] [--run] [--check] prog.zsharp [-- argumenty]`
 
 | cel | wynik | wymaga do uruchomienia |
