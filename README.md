@@ -8,7 +8,6 @@
 |---|---|---|
 | `js` | jeden plik JS (runtime wklejony) | Node >= 16 |
 | `php` | jeden plik PHP | PHP >= 8.1 |
-| `c` | jeden plik C11 (runtime wklejony) | `cc -O2 plik.c -lm` |
 | `cpp` | jeden plik C++17 (nagłówkowy runtime) | `c++ -std=c++17 -O2 plik.cpp` |
 | `rust` | jeden plik Rust, bez zależności | `rustc -O --edition 2021 plik.rs` |
 | `php-src` | starsze tłumaczenie składniowe tokenów | PHP (bez gwarancji semantyki) |
@@ -23,9 +22,11 @@ Runtime znajdowany jest przez `ZST_HOME/runtime`, `<bin>/../runtime`, `<bin>/../
 
 Weryfikacja: `tests/run.sh` (konformancja każdego celu) oraz samohosting — `zsc` przetranspilowany przez każdy cel
 kompiluje samego siebie do identycznego LLVM IR.
-Ograniczenia: `Socket.*` tylko w celu `c`; w js int64 powyżej 2^53 jest reprezentowany przez BigInt (wolniej); kompilacja dużych
+Ograniczenia: `Socket.*` niedostępne w żadnym celu (do C: `zzc`/`zsc`); w js int64 powyżej 2^53 jest reprezentowany przez BigInt (wolniej); kompilacja dużych
 programów w rust/cpp jest wolna. Kody wyjścia: 0 ok · 1 błąd · 2 użycie · 3 konstrukcja nieobsługiwana w celu.
 
-Od tej wersji: `extern` w celach c, cpp, rust (js/php: jawny błąd), `using`, `await`, zagnieżdżone `func`.
+Od tej wersji: `extern` w celach cpp, rust (js/php: jawny błąd), `using`, `await`, zagnieżdżone `func`.
 
 **Runtime wlinkowany w binarkę.** Wybór runtime przez wspólne `rtroot.resolve` (Z-Sharp): `ZS_HOME` → `share/z-sharp` obok binarki → kopia wkompilowana w binarkę → `Workspace`; każdy kandydat jest walidowany, więc błędny `ZS_HOME` nie psuje budowy.
+
+**Cel `c` usunięty.** Natywne C zapewniają `zzc` (Z# → C → gcc) i `zsc` (LLVM); `zst` zostaje transpilatorem do języków docelowych (js, php, cpp, rust).
